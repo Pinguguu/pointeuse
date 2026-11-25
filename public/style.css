@@ -253,3 +253,7 @@ time-pick > select.tsel:disabled { opacity: .45; }
 .wk-school { margin-left: 8px; border: 1px dashed var(--line); background: var(--card); color: var(--muted); border-radius: 99px; padding: 1px 10px; font-size: 12px; font-weight: 600; vertical-align: middle; }
 .wk-school:hover { border-color: var(--school); color: var(--school); }
 .wk-school[aria-pressed="true"] { border-style: solid; border-color: var(--school-soft); background: var(--school-soft); color: var(--school); }
+
+/* Liens d'action (mot de passe oublié, retour) */
+.linkbtn { justify-self: start; border: 0; background: none; padding: 4px 0; color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.ok { font-size: 14px; color: var(--in); font-weight: 600; margin: 0; }

@@ -19,5 +19,13 @@
       "database_id": "6e7a10d2-835d-4861-a806-5446b84a141c"
     }
   ],
+  // Envoi des e-mails « mot de passe oublié » (Cloudflare Email Service, voir README.md, étape 4).
+  // À décommenter une fois le domaine ajouté dans Email Service : sans cela, Cloudflare refuse le déploiement.
+  // "send_email": [{ "name": "EMAIL" }],
+  "vars": {
+    // Adresse d'expédition, sur un domaine ajouté à Email Service (par exemple "pointeuse@mondomaine.fr").
+    // Vide : la récupération par e-mail est désactivée.
+    "MAIL_FROM": ""
+  },
   "observability": { "enabled": true }
 }

@@ -23,7 +23,7 @@
 <section id="auth" hidden>
   <div class="auth-inner">
     <div><h1>Pointeuse</h1><p class="sub">Vos heures travaillées, mois par mois.</p></div>
-    <div class="auth-card">
+    <div class="auth-card" id="loginCard">
       <div class="seg" role="radiogroup" aria-label="Choisir une action">
         <button type="button" role="radio" id="mLogin" aria-checked="true">Se connecter</button>
         <button type="button" role="radio" id="mRegister" aria-checked="false">Créer un compte</button>
@@ -32,6 +32,9 @@
         <div class="field"><label for="auUser">Identifiant</label>
           <input id="auUser" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false">
           <p class="hint" id="auUserHint" hidden>3 à 24 caractères : lettres minuscules, chiffres, point ou tiret. Par exemple : marie.d</p></div>
+        <div class="field" id="auEmailF" hidden><label for="auEmail">Adresse e-mail</label>
+          <input id="auEmail" type="email" autocomplete="email" autocapitalize="none" spellcheck="false">
+          <p class="hint">Sert uniquement à récupérer votre mot de passe si vous l'oubliez.</p></div>
         <div class="field"><label for="auPass">Mot de passe</label>
           <input id="auPass" type="password" autocomplete="current-password">
           <p class="hint" id="auPassHint" hidden>8 caractères minimum.</p></div>
@@ -42,7 +45,35 @@
         <button class="btn primary block" type="submit" id="auSubmit">Se connecter</button>
       </form>
     </div>
-    <p class="hint" id="auForgot">Mot de passe oublié ? Demandez à la personne qui gère la Pointeuse de le réinitialiser.</p>
+    <button type="button" class="linkbtn" id="auForgot">Mot de passe oublié ?</button>
+
+    <!-- Mot de passe oublié : demande du lien -->
+    <div class="auth-card" id="fpCard" hidden>
+      <h2 style="font-size:20px">Mot de passe oublié</h2>
+      <form class="stack" id="fpForm" novalidate>
+        <p class="hint">Indiquez votre identifiant ou votre adresse e-mail : vous recevrez un lien pour choisir un nouveau mot de passe.</p>
+        <div class="field"><label for="fpLogin">Identifiant ou adresse e-mail</label>
+          <input id="fpLogin" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
+        <p class="err" id="fpErr" role="alert" hidden></p>
+        <p class="ok" id="fpOk" role="status" hidden></p>
+        <button class="btn primary block" type="submit" id="fpSubmit">Envoyer le lien</button>
+      </form>
+      <button type="button" class="linkbtn" id="fpBack">← Retour à la connexion</button>
+    </div>
+
+    <!-- Lien reçu par e-mail : nouveau mot de passe -->
+    <div class="auth-card" id="rpCard" hidden>
+      <h2 style="font-size:20px">Nouveau mot de passe</h2>
+      <form class="stack" id="rpForm" novalidate>
+        <div class="field"><label for="rpPass">Nouveau mot de passe (8 caractères minimum)</label>
+          <input id="rpPass" type="password" autocomplete="new-password"></div>
+        <div class="field"><label for="rpPass2">Répéter le nouveau mot de passe</label>
+          <input id="rpPass2" type="password" autocomplete="new-password"></div>
+        <p class="err" id="rpErr" role="alert" hidden></p>
+        <button class="btn primary block" type="submit" id="rpSubmit">Enregistrer et me connecter</button>
+      </form>
+      <button type="button" class="linkbtn" id="rpBack">← Retour à la connexion</button>
+    </div>
   </div>
 </section>
 
@@ -96,6 +127,7 @@
     <button class="btn primary" id="openBadge">Pointer</button>
   </header>
   <div class="notice" id="syncNotice" hidden></div>
+  <div class="notice" id="mailNotice" hidden>Ajoutez votre adresse e-mail pour pouvoir récupérer votre mot de passe si vous l'oubliez. <button type="button" class="linkbtn" id="mailGo">Ajouter mon e-mail</button></div>
   <nav class="tabs" role="tablist">
     <button class="tab" role="tab" data-tab="dash" aria-selected="true">Tableau de bord</button>
     <button class="tab" role="tab" data-tab="hist" aria-selected="false">Historique</button>
@@ -187,6 +219,14 @@
     <div class="panel" style="max-width:520px">
       <div class="acct-row"><h2>Compte</h2><button class="btn" id="aLogout">Se déconnecter</button></div>
       <p class="hint">Connecté en tant que <b id="aUser"></b>. Vos heures sont enregistrées en ligne : vous les retrouvez sur tous vos appareils.</p>
+      <form class="stack" id="emForm" novalidate>
+        <h3 style="font-size:16px">Adresse e-mail</h3>
+        <p class="hint" id="emCurrent"></p>
+        <div class="field"><label for="emNew">Nouvelle adresse e-mail</label><input class="wide" id="emNew" type="email" autocomplete="email" autocapitalize="none" spellcheck="false"></div>
+        <div class="field"><label for="emPw">Mot de passe (pour confirmer)</label><input class="wide" id="emPw" type="password" autocomplete="current-password"></div>
+        <p class="err" id="emErr" role="alert" hidden></p>
+        <div class="actions"><button class="btn primary" type="submit">Enregistrer l'adresse</button></div>
+      </form>
       <form class="stack" id="pwForm" novalidate>
         <h3 style="font-size:16px">Changer le mot de passe</h3>
         <div class="field"><label for="pwCur">Mot de passe actuel</label><input class="wide" id="pwCur" type="password" autocomplete="current-password"></div>

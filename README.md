@@ -37,7 +37,24 @@ Dans le Worker : **Settings**, **Variables and Secrets**, **Add** :
 
 Sans ce secret, toute personne qui connaît l'adresse du site peut créer un compte. Pour fermer les inscriptions, changez le code : les comptes existants continuent de fonctionner.
 
-### 4. Partager
+### 4. E-mails « mot de passe oublié »
+
+Chaque compte a une adresse e-mail (obligatoire à l'inscription). En cas d'oubli, le lien **Mot de passe oublié ?** de l'écran de connexion envoie un lien valable une heure, qui ne sert qu'une fois. L'envoi passe par **Cloudflare Email Service**.
+
+Prérequis (les mêmes que pour le carnet de dégustation, s'il envoie déjà des e-mails) :
+
+- un **nom de domaine géré par Cloudflare** ;
+- le forfait **Workers Paid** (5 $/mois, 3 000 e-mails inclus) : sur le forfait gratuit, Cloudflare n'envoie qu'aux adresses que vous avez vérifiées vous-même, donc pas à vos collègues.
+
+Étapes :
+
+1. Cloudflare, **Email Service**, **Email Sending** : ajoutez le domaine (déjà fait s'il sert au carnet) et laissez Cloudflare créer les enregistrements DNS (SPF, DKIM).
+2. Dans `wrangler.jsonc` : retirez les `//` devant `"send_email": [{ "name": "EMAIL" }],` et mettez l'adresse d'expédition dans `MAIL_FROM` (par exemple `"pointeuse@mondomaine.fr"`), puis enregistrez sur GitHub (commit sur `main`). Ne décommentez pas `send_email` avant l'étape 1 : Cloudflare refuserait le déploiement.
+3. Testez avec votre propre compte. En cas de souci, les erreurs d'envoi apparaissent dans les journaux du Worker (**Observability**).
+
+Tant que ce n'est pas configuré, « Mot de passe oublié ? » répond que la récupération n'est pas encore en place, et l'outil manuel ci-dessous reste disponible. Les comptes créés avant l'arrivée des e-mails n'ont pas d'adresse : un bandeau leur demande d'en ajouter une dans **Réglages**.
+
+### 5. Partager
 
 Ouvrez `https://pointeuse.<votre-sous-domaine>.workers.dev`, créez votre compte, puis envoyez l'adresse et le code d'invitation à vos collègues.
 
@@ -55,7 +72,7 @@ npx wrangler deploy
 
 ## Mot de passe oublié
 
-Il n'y a pas d'envoi d'e-mail : la personne qui gère le site réinitialise le mot de passe à la main.
+Normalement, chacun passe par **Mot de passe oublié ?** sur l'écran de connexion (voir l'étape 4). Si l'envoi d'e-mails n'est pas configuré, ou si la personne n'a pas d'adresse enregistrée, la personne qui gère le site peut réinitialiser le mot de passe à la main :
 
 1. Ouvrez `/outils/reset.html` sur le site.
 2. Saisissez l'identifiant et un nouveau mot de passe : la page fabrique une requête SQL. Le mot de passe reste dans votre navigateur, seule son empreinte apparaît.
@@ -72,7 +89,7 @@ echo "INVITE_CODE=resto2026" > .dev.vars     # facultatif, jamais versionné
 npm run dev                                  # http://localhost:8787
 ```
 
-La base D1 locale est créée dans `.wrangler/` (ignoré par git) ; la valeur d'exemple de `database_id` suffit en local.
+La base D1 locale est créée dans `.wrangler/` (ignoré par git) ; la valeur d'exemple de `database_id` suffit en local. Pour essayer la récupération du mot de passe, activez `send_email` et une adresse `MAIL_FROM` quelconque dans une copie de `wrangler.jsonc` (`npx wrangler dev -c <copie>`) : en local, les e-mails ne partent pas, leur contenu (avec le lien) est enregistré dans `.wrangler/tmp/`.
 
 ## Comment les heures sont rangées
 
@@ -90,6 +107,8 @@ Le serveur ne garde que ces champs, au bon format (heures `HH:MM`, notes de 80 c
 - Mots de passe : PBKDF2-SHA256, 100 000 itérations, sel aléatoire. Seule l'empreinte est stockée.
 - Sessions : jeton aléatoire de 90 jours, seul son hachage est stocké ; cookie `HttpOnly`, `SameSite=Lax`, `Secure` en HTTPS. Changer de mot de passe ferme les autres sessions.
 - Limitation des essais : 8 échecs par identifiant et par 15 minutes (30 par adresse IP), 20 créations de compte par heure et par adresse IP.
+- Récupération du mot de passe : jeton aléatoire valable une heure et à usage unique, seul son hachage est stocké. Le lien porte le jeton après `#`, donc il n'apparaît pas dans les journaux du serveur. La réponse est la même que le compte existe ou non. Au plus 3 e-mails par compte et 10 demandes par adresse IP, par heure. Une réinitialisation ferme toutes les sessions ; changer d'adresse ou de mot de passe annule les liens en cours.
+- Changer d'adresse e-mail demande le mot de passe. L'adresse n'est pas vérifiée à l'inscription : une adresse erronée empêche seulement la récupération.
 - Vérification de l'en-tête `Origin` sur les requêtes qui modifient des données.
 - Politique de sécurité du contenu (CSP) et autres en-têtes dans `public/_headers`.
 - Chaque requête est limitée au compte connecté.

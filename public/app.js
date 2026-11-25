@@ -99,7 +99,7 @@
   // Chaque document (un mois, une semaine de planning, les réglages) est envoyé au serveur.
   // Tant qu'un envoi n'a pas abouti (réseau coupé en cuisine, par exemple), il reste dans le
   // navigateur et repart dès que la connexion revient.
-  let me = null, offline = false, pending = {};
+  let me = null, account = null, offline = false, pending = {};
   function docName(kind, key) { return kind === "m" ? "m-" + key : kind === "p" ? "p-" + key : "settings"; }
   function applyDoc(id, data) {
     if (id === "settings") S.settings = { ...DEFAULTS, ...(data || {}) };
@@ -166,6 +166,8 @@
     else el.hidden = true;
   }
   window.addEventListener("online", () => { if (me) { flush(); if (offline) boot(); } });
+  // Lien de réinitialisation ouvert alors que la Pointeuse est déjà affichée dans cet onglet.
+  window.addEventListener("hashchange", () => { if (location.hash.startsWith("#reset=")) boot(); });
   setInterval(() => { if (me && Object.keys(pending).length) flush(); }, 60000);
 
   function sessionLost() {
@@ -176,19 +178,23 @@
 
   // Ouverture : session valide → heures du serveur ; pas de réseau → copie de l'appareil ; sinon écran de connexion.
   async function boot() {
+    // Lien « mot de passe oublié » reçu par e-mail : /#reset=<jeton>. Le jeton quitte l'adresse tout de suite.
+    const m = /^#reset=([A-Za-z0-9_-]{20,100})$/.exec(location.hash);
+    if (m) { resetToken = m[1]; history.replaceState(null, "", location.pathname + location.search); showAuth(false, "", "rp"); return; }
     let r = null, err = null;
     try { r = await api("GET", "/api/docs"); } catch (e) { err = e; }
     let last = null; try { last = localStorage.getItem("pointeuse-user"); } catch {}
     if (err && (err.status !== 0 || !last)) { showAuth(err.inviteRequired, err.status === 0 ? err.message : ""); return; }
     const firstOpen = !me;
     me = r ? r.user.username : last; offline = !r;
+    if (r) account = r.user;
     try { localStorage.setItem("pointeuse-user", me); } catch {}
     S.months = {}; S.plans = {}; S.school = {}; S.settings = { ...DEFAULTS };
     Object.entries(r ? r.docs : lsRead(cacheKey())).forEach(([id, d]) => applyDoc(id, d));
     pending = lsRead(pendKey());
     Object.entries(pending).forEach(([id, d]) => applyDoc(id, d));
     saveCache();
-    $("who").textContent = me; $("aUser").textContent = me;
+    $("who").textContent = me; $("aUser").textContent = me; renderAccount();
     $("auth").hidden = true;
     if (firstOpen) { $("app").hidden = true; $("badge").hidden = false; badgeTouched = false; tickBadge(); }
     renderSync(); render();
@@ -196,21 +202,27 @@
   }
 
   // ---------- Connexion ----------
-  let authMode = "login", inviteRequired = false;
+  let authMode = "login", inviteRequired = false, resetToken = null;
+  function showCard(which) {
+    $("loginCard").hidden = which !== "login"; $("auForgot").hidden = which !== "login" || authMode !== "login";
+    $("fpCard").hidden = which !== "fp"; $("rpCard").hidden = which !== "rp";
+    const first = { login: "auUser", fp: "fpLogin", rp: "rpPass" }[which];
+    if (first && !$("auth").hidden) $(first).focus();
+  }
   function setAuthMode(m) {
     authMode = m;
     $("mLogin").setAttribute("aria-checked", m === "login"); $("mRegister").setAttribute("aria-checked", m === "register");
-    $("auUserHint").hidden = $("auPassHint").hidden = m === "login";
+    $("auUserHint").hidden = $("auPassHint").hidden = $("auEmailF").hidden = m === "login";
     $("auInviteF").hidden = !(m === "register" && inviteRequired);
     $("auPass").autocomplete = m === "login" ? "current-password" : "new-password";
     $("auSubmit").textContent = m === "login" ? "Se connecter" : "Créer mon compte";
-    $("auForgot").hidden = m !== "login";
+    $("auForgot").hidden = m !== "login" || $("loginCard").hidden;
     $("auErr").hidden = true;
   }
-  function showAuth(invite, msg) {
+  function showAuth(invite, msg, card = "login") {
     inviteRequired = !!invite;
     $("badge").hidden = true; $("app").hidden = true; $("auth").hidden = false;
-    setAuthMode(authMode);
+    setAuthMode(authMode); showCard(card);
     if (msg) { $("auErr").textContent = msg; $("auErr").hidden = false; }
   }
   $("mLogin").onclick = () => setAuthMode("login");
@@ -222,7 +234,7 @@
     const fail = m => { $("auErr").textContent = m; $("auErr").hidden = false; };
     if (!username || !password) { fail("Saisissez votre identifiant et votre mot de passe."); return; }
     const body = { username, password };
-    if (authMode === "register") body.invite = $("auInvite").value.trim();
+    if (authMode === "register") { body.invite = $("auInvite").value.trim(); body.email = $("auEmail").value.trim(); }
     const btn = $("auSubmit"); btn.disabled = true;
     try { await api("POST", authMode === "login" ? "/api/login" : "/api/register", body); }
     catch (e) { btn.disabled = false; if (e.inviteRequired && !inviteRequired) { inviteRequired = true; setAuthMode(authMode); } fail(e.message); return; }
@@ -230,7 +242,49 @@
     await boot();
   };
 
+  // Mot de passe oublié : demande du lien, puis nouveau mot de passe depuis le lien reçu.
+  $("auForgot").onclick = () => { $("fpLogin").value = $("auUser").value.trim(); $("fpErr").hidden = $("fpOk").hidden = true; showCard("fp"); };
+  $("fpBack").onclick = $("rpBack").onclick = () => { resetToken = null; showCard("login"); };
+  $("fpForm").onsubmit = async ev => {
+    ev.preventDefault();
+    const login = $("fpLogin").value.trim(), btn = $("fpSubmit");
+    $("fpErr").hidden = $("fpOk").hidden = true;
+    if (!login) { $("fpErr").textContent = "Saisissez votre identifiant ou votre adresse e-mail."; $("fpErr").hidden = false; return; }
+    btn.disabled = true;
+    try { await api("POST", "/api/forgot", { login }); }
+    catch (e) { btn.disabled = false; $("fpErr").textContent = e.message; $("fpErr").hidden = false; return; }
+    btn.disabled = false;
+    $("fpOk").textContent = "Si un compte correspond, un e-mail vient de partir avec un lien valable une heure. Pensez à regarder dans les indésirables.";
+    $("fpOk").hidden = false;
+  };
+  $("rpForm").onsubmit = async ev => {
+    ev.preventDefault();
+    const pw = $("rpPass").value, fail = m => { $("rpErr").textContent = m; $("rpErr").hidden = false; };
+    $("rpErr").hidden = true;
+    if (pw.length < 8) { fail("Le mot de passe doit contenir au moins 8 caractères."); return; }
+    if (pw !== $("rpPass2").value) { fail("Les deux mots de passe ne sont pas identiques."); return; }
+    $("rpSubmit").disabled = true;
+    try { await api("POST", "/api/reset", { token: resetToken, password: pw }); }
+    catch (e) { $("rpSubmit").disabled = false; fail(e.message); return; }
+    $("rpSubmit").disabled = false; resetToken = null; $("rpPass").value = $("rpPass2").value = "";
+    toast("Mot de passe changé : vous êtes connecté.");
+    await boot();
+  };
+
   // ---------- Compte ----------
+  function renderAccount() {
+    $("mailNotice").hidden = !account || !!account.email;
+    $("emCurrent").textContent = account && account.email ? `Adresse actuelle : ${account.email}` : "Aucune adresse enregistrée : sans elle, impossible de récupérer votre mot de passe.";
+  }
+  $("mailGo").onclick = () => { setTab("set"); $("emNew").focus(); };
+  $("emForm").onsubmit = async ev => {
+    ev.preventDefault();
+    const err = $("emErr"); err.hidden = true;
+    let r;
+    try { r = await api("POST", "/api/email", { email: $("emNew").value.trim(), password: $("emPw").value }); }
+    catch (e) { err.textContent = e.message; err.hidden = false; return; }
+    account = r.user; $("emNew").value = $("emPw").value = ""; renderAccount(); toast("Adresse e-mail enregistrée");
+  };
   $("aLogout").onclick = async () => {
     if (Object.keys(pending).length) { await flush(); if (Object.keys(pending).length) { toast("Des heures ne sont pas encore envoyées : attendez d'avoir du réseau pour vous déconnecter."); return; } }
     try { await api("POST", "/api/logout"); } catch (e) { toast("Déconnexion impossible : " + e.message); return; }
