@@ -55,7 +55,7 @@
   customElements.define("time-pick", TimePick);
 
   // ---------- État ----------
-  const DEFAULTS = { weekly: 35, school: 35 };
+  const DEFAULTS = { weekly: 35, school: 35, cp: 7 };
   const S = { months: {}, plans: {}, school: {}, settings: { ...DEFAULTS } };
   const now = () => new Date();
 
@@ -90,9 +90,17 @@
   const altOn = () => !!S.settings.alt;
   const isSchoolDay = ds => { const wd = parse(ds).getDay(); return altOn() && wd >= 1 && wd <= 5 && !!S.school[ymd(monday(parse(ds)))]; };
   const schoolPerDay = () => Math.round((+S.settings.school || 0) * 60 / 5);
-  const hasEntry = e => !!e && (!!e.off || !!e.in);
+  const hasEntry = e => !!e && (!!e.off || !!e.in || !!e.cp);
   const schoolCounts = ds => isSchoolDay(ds) && !hasEntry(entry(ds)) && ds <= ymd(now());
-  function dayWorked(ds, live) { const e = entry(ds); return hasEntry(e) ? worked(e, live) : schoolCounts(ds) ? schoolPerDay() : null; }
+  // Congé payé : la journée compte un forfait (7 h par défaut, voir Réglages ; 0 = compter le jour sans les heures),
+  // seulement une fois le jour arrivé, comme les jours de cours.
+  const cpMin = () => Math.round((+(S.settings.cp ?? 7) || 0) * 60);
+  const cpCounts = ds => !!(entry(ds) || {}).cp && ds <= ymd(now());
+  function dayWorked(ds, live) {
+    const e = entry(ds);
+    if (e && e.cp) return cpCounts(ds) ? cpMin() : null;
+    return hasEntry(e) ? worked(e, live) : schoolCounts(ds) ? schoolPerDay() : null;
+  }
   const workPlan = ds => isSchoolDay(ds) ? null : planFor(ds); // planning de travail, sans les jours de cours
 
   // ---------- Stockage (serveur, avec copie sur l'appareil) ----------
@@ -382,7 +390,7 @@
       : cutOn && !b.in2 ? `Premier service : <b>${dur(worked(b))}</b>. Vous pourrez ajouter la reprise plus tard.`
       : `Temps travaillé : <b>${dur(worked(b))}</b>${b.in2 ? ` (${timesText(b)})` : ""}`;
     $("bSave").disabled = !!err;
-    $("bStatus").textContent = e.off ? "Aujourd'hui est marqué comme jour off." : e.in ? `Déjà enregistré aujourd'hui : ${timesText(e)}.`
+    $("bStatus").textContent = e.cp ? "Aujourd'hui est un jour de congé payé." : e.off ? "Aujourd'hui est marqué comme jour off." : e.in ? `Déjà enregistré aujourd'hui : ${timesText(e)}.`
       : isSchoolDay(ymd(now())) ? `Semaine de cours : aujourd'hui compte ${dur(schoolPerDay())} automatiquement. Pointez seulement si vous travaillez quand même.` : "";
   }
   ["bInSel", "bOutSel", "bIn2Sel", "bOut2Sel"].forEach(id => $(id).addEventListener("change", () => { badgeTouched = true; renderBadge(); }));
@@ -398,11 +406,11 @@
   $("bSave").onclick = () => {
     const ds = ymd(now()), b = badgeEntry();
     if (shiftError(b)) return;
-    setEntry(ds, { in: b.in, out: b.out, in2: b.in2 || null, out2: b.in2 ? b.out2 || null : null, off: null });
+    setEntry(ds, { in: b.in, out: b.out, in2: b.in2 || null, out2: b.in2 ? b.out2 || null : null, off: null, cp: null });
     toast(b.out ? `Journée enregistrée · ${timesText(b)}` : `Arrivée enregistrée · ${b.in}`);
     showApp();
   };
-  $("bOff").onclick = () => { setEntry(ymd(now()), { off: true, in: null, out: null, in2: null, out2: null }); toast("Jour off enregistré"); showApp(); };
+  $("bOff").onclick = () => { setEntry(ymd(now()), { off: true, cp: null, in: null, out: null, in2: null, out2: null }); toast("Jour off enregistré"); showApp(); };
   $("bSkip").onclick = showApp;
   $("openBadge").onclick = () => { badgeTouched = false; tickBadge(); $("app").hidden = true; $("badge").hidden = false; renderBadge(); window.scrollTo(0, 0); };
   function showApp() { $("badge").hidden = true; $("app").hidden = false; render(); window.scrollTo(0, 0); }
@@ -430,10 +438,11 @@
   // ---------- Tableau de bord ----------
   function monthStats(key) {
     const [y, m] = key.split("-").map(Number), last = new Date(y, m, 0).getDate(), today = ymd(now());
-    let tot = 0, work = 0, n = 0, off = 0, school = 0, plan = 0, real = 0;
+    let tot = 0, work = 0, n = 0, off = 0, school = 0, cp = 0, plan = 0, real = 0;
     for (let i = 1; i <= last; i++) {
       const ds = `${key}-${pad(i)}`, e = entry(ds);
       if (e && e.off) off++;
+      if (e && e.cp) { if (cpCounts(ds)) { tot += cpMin(); cp++; } continue; }
       if (hasEntry(e)) { const w = worked(e); if (w != null) { tot += w; work += w; n++; } }
       else if (schoolCounts(ds)) { tot += schoolPerDay(); school++; }
       // écart : jours passés (jusqu'à aujourd'hui) ayant un planning de travail
@@ -441,24 +450,26 @@
       if (ds > today || !p) continue;
       plan += planned(p) || 0; real += worked(e) || 0;
     }
-    return { tot, work, n, off, school, plan, real };
+    return { tot, work, n, off, school, cp, plan, real };
   }
   function renderDash() {
     const d = now(), ds = ymd(d), e = entry(ds) || {}, p = workPlan(ds), schoolToday = !hasEntry(e) && isSchoolDay(ds);
     $("tIn").textContent = e.in || "—"; $("tOut").textContent = (e.in2 ? e.out2 : e.out) || "—";
     const w = dayWorked(ds, true);
     $("tWork").textContent = e.off ? "Off" : dur(w);
+    const cpToday = !!e.cp;
     // En coupure : premier service terminé, reprise prévue au planning mais pas encore pointée.
     const inCut = e.in && e.out && !e.in2 && p && p.start2 && hm(d) < p.end2;
-    $("todayChip").innerHTML = e.off ? '<span class="chip off">Jour off</span>' : openShift(e) ? '<span class="chip open">En poste</span>' : inCut ? '<span class="chip open">En coupure</span>' : schoolToday ? '<span class="chip school">Cours</span>' : e.in ? '<span class="chip in">Terminée</span>' : '<span class="chip miss">Pas pointé</span>';
+    $("todayChip").innerHTML = cpToday ? '<span class="chip cp">Congé payé</span>' : e.off ? '<span class="chip off">Jour off</span>' : openShift(e) ? '<span class="chip open">En poste</span>' : inCut ? '<span class="chip open">En coupure</span>' : schoolToday ? '<span class="chip school">Cours</span>' : e.in ? '<span class="chip in">Terminée</span>' : '<span class="chip miss">Pas pointé</span>';
     const cut = e.in2 ? `Coupure ${e.out} – ${e.in2} · ` : "";
-    $("tPlan").textContent = schoolToday ? `Semaine de cours : ${dur(schoolPerDay())} comptées aujourd'hui.` : cut + (p ? (p.off ? "Prévu : repos" : `Prévu : ${planText(p)} (${dur(planned(p))})`) : "Pas de planning pour aujourd'hui.");
+    $("tPlan").textContent = cpToday ? `Congé payé : ${dur(cpMin())} comptées aujourd'hui.` : schoolToday ? `Semaine de cours : ${dur(schoolPerDay())} comptées aujourd'hui.` : cut + (p ? (p.off ? "Prévu : repos" : `Prévu : ${planText(p)} (${dur(planned(p))})`) : "Pas de planning pour aujourd'hui.");
 
     const key = ym(d), st = monthStats(key);
     $("mTitle").textContent = fr(d, { month: "long", year: "numeric" }).replace(/^./, c => c.toUpperCase());
     $("mTotal").textContent = dur(st.tot); $("mDays").textContent = st.n; $("mOff").textContent = st.off;
     $("mAvg").textContent = st.n ? dur(st.work / st.n) : "—";
     $("mSchoolBox").hidden = !st.school; $("mSchool").textContent = st.school;
+    $("mCpBox").hidden = !st.cp; $("mCp").textContent = st.cp;
     const dl = st.real - st.plan; $("mDelta").textContent = st.plan ? (dl >= 0 ? "+" : "") + dur(dl) : "—";
     $("mDelta").className = "v " + (st.plan ? (dl >= 0 ? "delta-pos" : "delta-neg") : "");
 
@@ -467,28 +478,30 @@
     for (let i = 0; i < 7; i++) { const x = ymd(addDays(mon, i)); max = Math.max(max, dayWorked(x, x === ds) || 0, planned(workPlan(x)) || 0); }
     for (let i = 0; i < 7; i++) {
       const x = addDays(mon, i), xs = ymd(x), ex = entry(xs), wm = dayWorked(xs, xs === ds), pm = planned(workPlan(xs));
-      const sc = !hasEntry(ex) && isSchoolDay(xs);
+      const sc = !hasEntry(ex) && isSchoolDay(xs), cp = !!(ex && ex.cp);
       wt += wm || 0;
       rows.push(`<div class="wb ${ex && ex.off ? "off" : ""} ${xs === ds ? "today" : ""}">
-        <div class="h">${wm ? dur(wm).replace(" h ", "h") : ex && ex.off ? "off" : sc ? "cours" : ""}</div>
-        <div class="track">${wm ? `<div class="fill ${sc ? "school" : ""}" style="height:${(wm / max) * 100}%"></div>` : ""}${pm ? `<div class="plan" style="bottom:${(pm / max) * 100}%"></div>` : ""}</div>
+        <div class="h">${wm ? dur(wm).replace(" h ", "h") : ex && ex.off ? "off" : cp ? "congé" : sc ? "cours" : ""}</div>
+        <div class="track">${wm ? `<div class="fill ${cp ? "cp" : sc ? "school" : ""}" style="height:${(wm / max) * 100}%"></div>` : ""}${pm ? `<div class="plan" style="bottom:${(pm / max) * 100}%"></div>` : ""}</div>
         <div class="d">${fr(x, { weekday: "short" }).replace(".", "")}</div></div>`);
     }
     $("wBars").innerHTML = rows.join("");
     $("legSchool").hidden = !(altOn() && S.school[ymd(mon)]);
+    $("legCp").hidden = ![0, 1, 2, 3, 4, 5, 6].some(i => (entry(ymd(addDays(mon, i))) || {}).cp);
     $("wTitle").textContent = `Semaine ${isoWeek(d)}`;
     const target = +S.settings.weekly * 60;
     $("wTotal").innerHTML = `${dur(wt)} <span style="color:var(--muted)">/ ${dur(target)}</span>`;
 
     const nm = addDays(mon, 7), plan = S.plans[ymd(nm)] || {}, nSchool = altOn() && !!S.school[ymd(nm)];
+    const nCp = [0, 1, 2, 3, 4, 5, 6].some(i => (entry(ymd(addDays(nm, i))) || {}).cp);
     $("nTitle").textContent = `Semaine prochaine · S${isoWeek(nm)}${nSchool ? " · cours" : ""}`;
-    if (!Object.keys(plan).length && !nSchool) {
+    if (!Object.keys(plan).length && !nSchool && !nCp) {
       $("nBody").innerHTML = `<p style="margin:0;color:var(--muted)">Le planning du ${fr(nm, { day: "numeric", month: "long" })} au ${fr(addDays(nm, 6), { day: "numeric", month: "long" })} n'est pas encore renseigné.</p>`;
       $("nEdit").textContent = "Renseigner le planning"; $("nEdit").className = "btn primary";
     } else {
       let tot = 0; const r = [];
-      for (let i = 0; i < 7; i++) { const x = addDays(nm, i), xs = ymd(x), p = workPlan(xs), sc = isSchoolDay(xs), pm = sc ? schoolPerDay() : planned(p); tot += pm || 0;
-        r.push(`<div><span class="num" style="text-transform:capitalize">${dayName(x)}</span><span class="num">${sc ? '<span class="chip school">Cours</span>' : p ? (p.off ? '<span class="chip off">Repos</span>' : planText(p)) : '<span style="color:var(--muted)">—</span>'}</span><span class="num">${pm ? dur(pm) : ""}</span></div>`); }
+      for (let i = 0; i < 7; i++) { const x = addDays(nm, i), xs = ymd(x), p = workPlan(xs), cp = !!(entry(xs) || {}).cp, sc = !cp && isSchoolDay(xs), pm = cp ? cpMin() : sc ? schoolPerDay() : planned(p); tot += pm || 0;
+        r.push(`<div><span class="num" style="text-transform:capitalize">${dayName(x)}</span><span class="num">${cp ? '<span class="chip cp">Congé payé</span>' : sc ? '<span class="chip school">Cours</span>' : p ? (p.off ? '<span class="chip off">Repos</span>' : planText(p)) : '<span style="color:var(--muted)">—</span>'}</span><span class="num">${pm ? dur(pm) : ""}</span></div>`); }
       $("nBody").innerHTML = `<div class="plan-mini">${r.join("")}</div><div class="ptotal"><span>Total prévu</span><span class="num">${dur(tot)}</span></div>`;
       $("nEdit").textContent = "Modifier le planning"; $("nEdit").className = "btn";
     }
@@ -500,6 +513,7 @@
   $("hPrev").onclick = () => { hMonth = new Date(hMonth.getFullYear(), hMonth.getMonth() - 1, 1); openDay = null; render(); };
   $("hNext").onclick = () => { hMonth = new Date(hMonth.getFullYear(), hMonth.getMonth() + 1, 1); openDay = null; render(); };
   function statusChip(e, ds) {
+    if (e && e.cp) return '<span class="chip cp">Congé</span>';
     if (!hasEntry(e) && isSchoolDay(ds)) return '<span class="chip school">Cours</span>';
     if (e && e.off) return '<span class="chip off">Off</span>';
     if (openShift(e)) return ds === ymd(now()) ? '<span class="chip open">En poste</span>' : '<span class="chip miss">Départ ?</span>';
@@ -514,12 +528,12 @@
     let total = 0, wk = 0, wkp = 0;
     const lastDay = key === ym(now()) ? now().getDate() : last;
     for (let i = 1; i <= lastDay; i++) {
-      const d = new Date(y, m, i), ds = ymd(d), e = entry(ds), p = workPlan(ds), w = dayWorked(ds, ds === today), pm = planned(p);
+      const d = new Date(y, m, i), ds = ymd(d), e = entry(ds), p = e && e.cp ? null : workPlan(ds), w = dayWorked(ds, ds === today), pm = planned(p);
       const sc = !hasEntry(e) && isSchoolDay(ds);
       const we = d.getDay() === 0 || d.getDay() === 6;
       total += w || 0; wk += w || 0; wkp += pm || 0;
       out.push(`<button class="hrow day ${we ? "weekend" : ""}" data-day="${ds}" aria-expanded="${openDay === ds}">
-        <span class="dn">${dayName(d)}<span class="times-m num">${e && e.in ? timesText(e) : sc ? "Cours" : ""}</span></span>
+        <span class="dn">${dayName(d)}<span class="times-m num">${e && e.in ? timesText(e) : e && e.cp ? "Congé payé" : sc ? "Cours" : ""}</span></span>
         <span class="t">${e && e.in ? e.in + (e.in2 ? `<br>${e.in2}` : "") : ""}</span><span class="t">${e && e.in ? (e.out || "") + (e.in2 ? `<br>${e.out2 || "…"}` : "") : ""}</span>
         <span class="t">${w != null ? dur(w) : ""}</span><span class="t">${pm != null ? dur(pm) : p && p.off ? "repos" : ""}</span><span>${statusChip(e, ds)}</span></button>`);
       if (openDay === ds) out.push(editorHtml(ds, e || {}));
@@ -553,43 +567,46 @@
         <div class="field"><label for="eOut-h" id="eOutLbl">${e.in2 ? "Coupure" : "Départ"}</label>${slotSelect("eOut", e.out || "")}</div>
         <div class="field"><label for="eIn2-h">Reprise <span class="opt">(si coupure)</span></label>${slotSelect("eIn2", e.in2 || "")}</div>
         <div class="field"><label for="eOut2-h">Départ</label>${slotSelect("eOut2", e.out2 || "")}</div>
-        <label class="check"><input type="checkbox" id="eOff" ${e.off ? "checked" : ""}> Jour off</label>
+        <div class="field"><label for="eKind">Journée</label><select id="eKind">
+          <option value="work">Travaillée</option><option value="off" ${e.off ? "selected" : ""}>Jour off</option><option value="cp" ${e.cp ? "selected" : ""}>Congé payé (${dur(cpMin())})</option></select></div>
         <div class="field"><label for="eNote">Note</label><input id="eNote" maxlength="80" value="${(e.note || "").replace(/"/g, "&quot;")}" placeholder="Congé, RTT, formation…"></div>
       </div>
       <div class="actions"><button class="btn primary" id="eSave">Enregistrer</button><button class="btn ghost" id="eCancel">Fermer</button><button class="btn ghost danger" id="eDel">Effacer ce jour</button></div>
     </div>`;
   }
   function bindEditor(ed) {
-    const ds = ed.dataset.ed, off = ed.querySelector("#eOff");
+    const ds = ed.dataset.ed, kind = ed.querySelector("#eKind");
     const v = id => ed.querySelector(id).value || null;
     const sync = () => {
-      ["#eIn", "#eOut", "#eIn2", "#eOut2"].forEach(s => ed.querySelector(s).disabled = off.checked);
+      ["#eIn", "#eOut", "#eIn2", "#eOut2"].forEach(s => ed.querySelector(s).disabled = kind.value !== "work");
       ed.querySelector("#eOutLbl").textContent = v("#eIn2") ? "Coupure" : "Départ";
     };
-    off.onchange = sync; ed.querySelector("#eIn2").onchange = sync; sync();
+    kind.onchange = sync; ed.querySelector("#eIn2").onchange = sync; sync();
     ed.querySelector("#eSave").onclick = () => {
-      const o = off.checked, note = ed.querySelector("#eNote").value.trim() || null;
+      const k = kind.value, note = ed.querySelector("#eNote").value.trim() || null;
       const e = { in: v("#eIn"), out: v("#eOut"), in2: v("#eIn2"), out2: v("#eOut2") };
-      if (!o) {
+      if (k === "work") {
         const err = (!e.in && (e.out || e.in2 || e.out2)) ? "Indiquez l'heure d'arrivée." : shiftError(e);
         if (err) { toast(err); return; }
       }
-      setEntry(ds, o ? { off: true, in: null, out: null, in2: null, out2: null, note }
-                     : { off: null, ...e, out2: e.in2 ? e.out2 : null, note });
+      const none = { in: null, out: null, in2: null, out2: null };
+      setEntry(ds, k === "off" ? { off: true, cp: null, ...none, note }
+                 : k === "cp" ? { cp: true, off: null, ...none, note }
+                 : { off: null, cp: null, ...e, out2: e.in2 ? e.out2 : null, note });
       openDay = null; toast("Journée mise à jour"); render();
     };
     ed.querySelector("#eCancel").onclick = () => { openDay = null; render(); };
     ed.querySelector("#eDel").onclick = function () {
-      if (this.dataset.confirm) { setEntry(ds, { off: null, in: null, out: null, in2: null, out2: null, note: null }); openDay = null; toast("Journée effacée"); render(); }
+      if (this.dataset.confirm) { setEntry(ds, { off: null, cp: null, in: null, out: null, in2: null, out2: null, note: null }); openDay = null; toast("Journée effacée"); render(); }
       else { this.dataset.confirm = "1"; this.textContent = "Confirmer l'effacement"; }
     };
   }
   $("hExport").onclick = () => {
-    const key = ym(hMonth), rows = [["Date", "Arrivée", "Départ", "Reprise", "Départ 2", "Travaillé (h)", "Jour off", "Cours", "Prévu (h)", "Note"]];
+    const key = ym(hMonth), rows = [["Date", "Arrivée", "Départ", "Reprise", "Départ 2", "Travaillé (h)", "Jour off", "Congé payé", "Cours", "Prévu (h)", "Note"]];
     const [y, m] = key.split("-").map(Number), last = new Date(y, m, 0).getDate();
     for (let i = 1; i <= last; i++) { const ds = `${key}-${pad(i)}`, e = entry(ds), p = workPlan(ds), sc = schoolCounts(ds); if (!e && !p && !sc) continue;
       const w = dayWorked(ds), pm = planned(p);
-      rows.push([ds, e?.in || "", e?.out || "", e?.in2 || "", e?.out2 || "", w != null ? (w / 60).toFixed(2).replace(".", ",") : "", e?.off ? "oui" : "", sc ? "oui" : "", pm != null ? (pm / 60).toFixed(2).replace(".", ",") : "", (e?.note || "").replace(/;/g, ",")]); }
+      rows.push([ds, e?.in || "", e?.out || "", e?.in2 || "", e?.out2 || "", w != null ? (w / 60).toFixed(2).replace(".", ",") : "", e?.off ? "oui" : "", e?.cp ? "oui" : "", sc ? "oui" : "", pm != null ? (pm / 60).toFixed(2).replace(".", ",") : "", (e?.note || "").replace(/;/g, ",")]); }
     // BOM UTF-8 + point-virgule : Excel en français ouvre le fichier correctement.
     const blob = new Blob(["\ufeff" + rows.map(r => r.join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `heures-${key}.csv`;
@@ -599,17 +616,17 @@
   // ---------- Relevé à envoyer (image) ----------
   // Une fiche lisible sur un téléphone : chaque jour du mois, le total de chaque semaine et le total du mois.
   // Dessinée sur un canvas, toujours en clair (elle part chez le patron, quel que soit le thème de l'appareil).
-  const RC = { bg: "#ffffff", ink: "#16233b", muted: "#5b667a", line: "#dfe3ea", band: "#eef1f5", accent: "#2346c9", off: "#a2610a", school: "#6b3fb5" };
+  const RC = { bg: "#ffffff", ink: "#16233b", muted: "#5b667a", line: "#dfe3ea", band: "#eef1f5", accent: "#2346c9", off: "#a2610a", school: "#6b3fb5", cp: "#0e7c86" };
   const RF = { display: '"Bricolage Grotesque", system-ui, sans-serif', body: '"IBM Plex Sans", system-ui, sans-serif', mono: '"IBM Plex Mono", ui-monospace, monospace' };
   async function buildReport(key) {
     try { await Promise.all(['700 30px "Bricolage Grotesque"', '400 15px "IBM Plex Sans"', '600 15px "IBM Plex Sans"', '500 15px "IBM Plex Mono"', '600 15px "IBM Plex Mono"'].map(f => document.fonts.load(f))); } catch {}
     const [y, m] = key.split("-").map(Number), monthEnd = new Date(y, m, 0).getDate();
     const partial = key === ym(now()), lastDay = partial ? now().getDate() : monthEnd;
-    const rows = []; let total = 0, work = 0, wk = 0, nDays = 0, nOff = 0, nSchool = 0;
+    const rows = []; let total = 0, work = 0, wk = 0, nDays = 0, nOff = 0, nSchool = 0, nCp = 0;
     for (let i = 1; i <= lastDay; i++) {
       const d = new Date(y, m - 1, i), ds = ymd(d), e = entry(ds), w = dayWorked(ds), sc = schoolCounts(ds);
       total += w || 0; wk += w || 0; if (e && e.off) nOff++;
-      if (sc) nSchool++; else if (w != null) { nDays++; work += w; }
+      if (e && e.cp) { if (w != null) nCp++; } else if (sc) nSchool++; else if (w != null) { nDays++; work += w; }
       rows.push({ kind: "day", d, e, w, sc });
       if (d.getDay() === 0 || i === lastDay) { rows.push({ kind: "week", n: isoWeek(d), w: wk }); wk = 0; }
     }
@@ -649,14 +666,19 @@
       }
       const { d, e, w, sc } = r, we = d.getDay() === 0 || d.getDay() === 6, mid = yy + RH / 2;
       text(dayName(d).replace(/^./, s => s.toUpperCase()), P, mid, `${we ? 400 : 500} 15px ${RF.body}`, we ? RC.muted : RC.ink);
-      if (sc) text("Cours (alternance)", xT, mid, `600 15px ${RF.body}`, RC.school);
-      else if (e && e.off) text("Jour off", xT, mid, `600 15px ${RF.body}`, RC.off);
+      // Congé ou jour off : libellé en couleur, puis la note éventuelle juste après.
+      const label = e && e.cp ? ["Congé payé", RC.cp] : e && e.off ? ["Jour off", RC.off] : null;
+      if (label) {
+        c.font = `600 15px ${RF.body}`; const lw = c.measureText(label[0]).width;
+        text(label[0], xT, mid, c.font, label[1]);
+        if (e.note) { c.font = `400 13px ${RF.body}`; text(fit(e.note, xW - 90 - xT - lw - 14), xT + lw + 14, mid, c.font, RC.muted); }
+      }
+      else if (sc) text("Cours (alternance)", xT, mid, `600 15px ${RF.body}`, RC.school);
       else if (e && e.in) {
         c.font = `500 15px ${RF.mono}`; const t = timesText(e), tw = c.measureText(t).width;
         text(t, xT, mid, c.font, RC.ink);
         if (e.note) { c.font = `400 13px ${RF.body}`; text(fit(e.note, xW - 90 - xT - tw - 14), xT + tw + 14, mid, c.font, RC.muted); }
       } else text("—", xT, mid, `400 15px ${RF.body}`, RC.line);
-      if (e && e.off && e.note) { c.font = `400 13px ${RF.body}`; text(fit(e.note, xW - 90 - xT - 90), xT + 80, mid, c.font, RC.muted); }
       if (w != null) text(dur(w), xW, mid, `500 15px ${RF.mono}`, RC.ink, "right");
       yy += RH; hline(yy - 1);
     }
@@ -667,9 +689,11 @@
     text(dur(total), xW, yy, `600 24px ${RF.mono}`, RC.accent, "right");
     yy += 32;
     const parts = [`${nDays} jour${nDays > 1 ? "s" : ""} travaillé${nDays > 1 ? "s" : ""}`];
-    if (nSchool) parts.push(`${nSchool} jour${nSchool > 1 ? "s" : ""} de cours (${dur(schoolPerDay())} chacun)`);
+    const each = (n, m) => m ? ` (${dur(m)}${n > 1 ? " chacun" : ""})` : "";
+    if (nSchool) parts.push(`${nSchool} jour${nSchool > 1 ? "s" : ""} de cours${each(nSchool, schoolPerDay())}`);
+    if (nCp) parts.push(`${nCp} jour${nCp > 1 ? "s" : ""} de congé payé${each(nCp, cpMin())}`);
     parts.push(`${nOff} jour${nOff > 1 ? "s" : ""} off`);
-    if (nDays && !nSchool) parts.push(`moyenne ${dur(work / nDays)} par jour`);
+    if (nDays && !nSchool && !nCp) parts.push(`moyenne ${dur(work / nDays)} par jour`);
     text(parts.join(" · "), P, yy, `400 14px ${RF.body}`, RC.muted);
     yy += 26;
     text(`Établi le ${fr(now(), { day: "numeric", month: "long", year: "numeric" })} avec Pointeuse · pause comprise dans les horaires`, P, yy, `400 12px ${RF.body}`, RC.muted);
@@ -724,6 +748,12 @@
     $("pSchoolBox").hidden = !altOn(); $("pSchool").checked = sch; $("pSchoolH").textContent = `${+S.settings.school || 0} h`;
     for (let i = 0; i < 7; i++) {
       const x = addDays(mon, i), ds = ymd(x);
+      if ((entry(ds) || {}).cp) {
+        tot += cpMin();
+        r.push(`<div class="prow school"><span class="dn">${fr(x, { weekday: "long", day: "numeric" })}</span>
+          <span class="schoolcell"><span class="chip cp">Congé payé</span></span><span class="tot num">${dur(cpMin())}</span></div>`);
+        continue;
+      }
       if (sch && i < 5) {
         tot += schoolPerDay();
         r.push(`<div class="prow school"><span class="dn">${fr(x, { weekday: "long", day: "numeric" })}</span>
@@ -767,7 +797,7 @@
     const day = ds => fr(parse(ds), { weekday: "long" });
     const sch = schoolDraft();
     for (const [ds, p] of Object.entries(draft())) {
-      if (p.off || (sch && parse(ds).getDay() >= 1 && parse(ds).getDay() <= 5)) continue;
+      if (p.off || (entry(ds) || {}).cp || (sch && parse(ds).getDay() >= 1 && parse(ds).getDay() <= 5)) continue;
       if (!p.start || !p.end) { toast(`Complétez le début et la fin du ${day(ds)}.`); return; }
       if ("start2" in p && (!p.start2 || !p.end2)) { toast(`Complétez la reprise et la fin du ${day(ds)}, ou décochez « Coupure ».`); return; }
       if (p.start2 && toMin(p.end) >= toMin(p.start) && toMin(p.start2) <= toMin(p.end)) { toast(`Le ${day(ds)}, la reprise doit être après le début de la coupure.`); return; }
@@ -777,11 +807,72 @@
     pDraft = null; pSchoolDraft = null; persist(docName("p", pKey())); toast("Planning enregistré"); render();
   };
 
+  // ---------- Congés payés : poser (ou retirer) une période ----------
+  // Chaque jour de la période est listé : cochés par défaut, sauf les repos (planning ou jour off) ;
+  // un jour déjà pointé ne peut pas devenir un congé ici (on le change dans l'historique).
+  let cpOpener = null, cpChoice = {};
+  function cpDaysList() {
+    const a = $("cpFrom").value, b = $("cpTo").value;
+    if (!a || !b) return { days: [] };
+    if (b < a) return { days: [], err: "La date de fin doit être le même jour ou après la date de début." };
+    const days = []; for (let d = parse(a); ymd(d) <= b && days.length <= 62; d = addDays(d, 1)) days.push(ymd(d));
+    return days.length > 62 ? { days: [], err: "62 jours au plus à la fois : posez la suite en une seconde fois." } : { days };
+  }
+  function cpDefault(ds) {
+    const e = entry(ds) || {}, p = workPlan(ds) || {};
+    if (e.in) return { checked: false, locked: true, note: `pointé ${timesText(e)}` };
+    if (e.cp) return { checked: true, note: "congé déjà posé" };
+    if (e.off || p.off) return { checked: false, note: "repos" };
+    return { checked: true, note: p.start ? `prévu ${planText(p)}` : "" };
+  }
+  function renderCpDays() {
+    const { days, err } = cpDaysList();
+    $("cpErr").textContent = err || ""; $("cpErr").hidden = !err;
+    $("cpDays").innerHTML = days.map(ds => {
+      const d = cpDefault(ds), on = d.locked ? false : (cpChoice[ds] ?? d.checked);
+      return `<label class="cp-day ${d.locked ? "locked" : ""}"><input type="checkbox" data-ds="${ds}" ${on ? "checked" : ""} ${d.locked ? "disabled" : ""}>
+        <span class="dn">${fr(parse(ds), { weekday: "long", day: "numeric", month: "long" })}</span>${d.note ? `<small>${d.note}</small>` : ""}</label>`;
+    }).join("");
+    $("cpDays").querySelectorAll("input").forEach(i => i.onchange = () => { cpChoice[i.dataset.ds] = i.checked; renderCpSum(); });
+    renderCpSum();
+  }
+  function renderCpSum() {
+    const n = $("cpDays").querySelectorAll("input:checked").length;
+    $("cpSum").textContent = n ? `${n} jour${n > 1 ? "s" : ""} de congé payé${cpMin() ? ` · ${dur(n * cpMin())} comptées` : ""}` : "Aucun jour coché.";
+  }
+  function openCp(from, opener) {
+    cpOpener = opener; cpChoice = {};
+    $("cpFrom").value = from; $("cpTo").value = from;
+    renderCpDays(); $("cpSheet").hidden = false; $("cpFrom").focus();
+  }
+  function closeCp() { $("cpSheet").hidden = true; if (cpOpener) cpOpener.focus(); }
+  $("pCp").onclick = () => openCp(ymd(pWeek) < ymd(now()) ? ymd(now()) : ymd(pWeek), $("pCp"));
+  $("hCp").onclick = () => openCp(ymd(now()), $("hCp"));
+  $("cpFrom").onchange = () => { if ($("cpTo").value < $("cpFrom").value) $("cpTo").value = $("cpFrom").value; cpChoice = {}; renderCpDays(); };
+  $("cpTo").onchange = () => { renderCpDays(); };
+  $("cpClose").onclick = $("cpCancel").onclick = closeCp;
+  $("cpSheet").addEventListener("click", ev => { if (ev.target === $("cpSheet")) closeCp(); });
+  document.addEventListener("keydown", ev => { if (ev.key === "Escape" && !$("cpSheet").hidden) closeCp(); });
+  $("cpForm").onsubmit = ev => {
+    ev.preventDefault();
+    if (cpDaysList().err) return;
+    let added = 0, removed = 0;
+    $("cpDays").querySelectorAll("input:not(:disabled)").forEach(i => {
+      const ds = i.dataset.ds, e = entry(ds) || {};
+      if (i.checked && !e.cp) { setEntry(ds, { cp: true, off: null, in: null, out: null, in2: null, out2: null }); added++; }
+      else if (!i.checked && e.cp) { setEntry(ds, { cp: null }); removed++; }
+    });
+    const msg = [added && `${added} jour${added > 1 ? "s" : ""} de congé posé${added > 1 ? "s" : ""}`, removed && `${removed} retiré${removed > 1 ? "s" : ""}`].filter(Boolean).join(" · ");
+    toast(msg || "Aucun changement");
+    closeCp(); render();
+  };
+
   // ---------- Réglages ----------
   function renderSet() {
     if (document.activeElement?.id !== "sWeek") $("sWeek").value = S.settings.weekly;
     if (document.activeElement?.id !== "sName") $("sName").value = S.settings.name || "";
     if (document.activeElement?.id !== "sSchool") $("sSchool").value = S.settings.school ?? 35;
+    if (document.activeElement?.id !== "sCp") $("sCp").value = S.settings.cp ?? 7;
     if (!setTouched) { $("sAlt").checked = altOn(); $("sSchoolF").hidden = !altOn(); }
   }
   let setTouched = false;
@@ -790,7 +881,8 @@
     const wk = Math.max(0, Math.min(80, +$("sWeek").value || 0));
     const name = $("sName").value.trim().slice(0, 60);
     const school = Math.max(0, Math.min(60, +$("sSchool").value || 0));
-    S.settings = { weekly: wk, school, alt: $("sAlt").checked, ...(name ? { name } : {}) }; setTouched = false; persist("settings"); toast("Réglages enregistrés"); render();
+    const cp = Math.max(0, Math.min(24, +$("sCp").value || 0));
+    S.settings = { weekly: wk, school, cp, alt: $("sAlt").checked, ...(name ? { name } : {}) }; setTouched = false; persist("settings"); toast("Réglages enregistrés"); render();
   };
 
   // ---------- Rendu ----------

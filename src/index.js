@@ -381,10 +381,12 @@ function cleanDoc(id, body) {
   if (id === 'settings') {
     const weekly = Number(body.weekly);
     const half = (v, max) => Math.max(0, Math.min(max, Math.round(v * 2) / 2));
-    const school = Number(body.school);
+    const school = Number(body.school), cp = Number(body.cp);
     // weekly : durée de référence ; school : heures comptées pour une semaine de cours (alternance).
     const out = { weekly: Number.isFinite(weekly) ? half(weekly, 80) : 35, school: Number.isFinite(school) ? half(school, 60) : 35 };
     if (body.alt === true) out.alt = true;
+    // cp : heures comptées par jour de congé payé (7 par défaut).
+    out.cp = Number.isFinite(cp) ? Math.max(0, Math.min(24, Math.round(cp * 4) / 4)) : 7;
     // Nom affiché sur le relevé envoyé au patron (texte libre, court, sans caractères de contrôle).
     const name = typeof body.name === 'string' ? body.name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60) : '';
     if (name) out.name = name;
@@ -398,7 +400,9 @@ function cleanDoc(id, body) {
     const e = {};
     // Coupure : second service in2 → out2 (pointage) ou start2 → end2 (planning), seulement après un premier service.
     if (prefix) {
-      if (raw.off === true) e.off = true;
+      // Congé payé (cp) ou jour off : pas d'horaires ce jour-là.
+      if (raw.cp === true) e.cp = true;
+      else if (raw.off === true) e.off = true;
       else {
         if (time(raw.in)) e.in = raw.in;
         if (time(raw.out) && e.in) e.out = raw.out;

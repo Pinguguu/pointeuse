@@ -96,9 +96,9 @@ La base D1 locale est créée dans `.wrangler/` (ignoré par git) ; la valeur d'
 Chaque compte a de petits documents JSON dans la table `docs` :
 
 - `m-2026-10` : les jours pointés d'un mois (`{"days": {"2026-10-28": {"in": "10:00", "out": "15:30"}}}`, ou `{"off": true}`, avec une `note` facultative) ;
-- `m-…` : un jour peut aussi avoir une coupure (`in2`, `out2`, second service) ;
+- `m-…` : un jour peut aussi avoir une coupure (`in2`, `out2`, second service), ou être un congé payé (`"cp": true`) ;
 - `p-2026-10-26` : le planning de la semaine qui commence ce lundi (`start`, `end`, `start2`, `end2` ou `off`), et `"school": true` pour une semaine de cours ;
-- `settings` : la durée hebdomadaire de référence (`weekly`), le nom affiché sur le relevé (`name`), l'option alternance (`alt`) et les heures comptées pour une semaine de cours (`school`, 35 par défaut, réparties du lundi au vendredi).
+- `settings` : la durée hebdomadaire de référence (`weekly`), le nom affiché sur le relevé (`name`), l'option alternance (`alt`) les heures comptées pour une semaine de cours (`school`, 35 par défaut, réparties du lundi au vendredi) et par jour de congé payé (`cp`, 7 par défaut).
 
 Le serveur ne garde que ces champs, au bon format (heures `HH:MM`, notes de 80 caractères au plus).
 

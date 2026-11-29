@@ -152,6 +152,7 @@
         <div class="kv">
           <div><div class="label">Jours travaillés</div><div class="v" id="mDays">0</div></div>
           <div><div class="label">Jours off</div><div class="v" id="mOff">0</div></div>
+          <div id="mCpBox" hidden><div class="label">Congés payés</div><div class="v" id="mCp">0</div></div>
           <div id="mSchoolBox" hidden><div class="label">Jours de cours</div><div class="v" id="mSchool">0</div></div>
           <div><div class="label">Moyenne / jour</div><div class="v" id="mAvg">—</div></div>
           <div><div class="label">Écart au planning</div><div class="v" id="mDelta">—</div></div>
@@ -160,7 +161,7 @@
       <div class="panel">
         <div class="panel-head"><h2 id="wTitle">Cette semaine</h2><span class="num" id="wTotal"></span></div>
         <div class="week-bars" id="wBars"></div>
-        <div class="legend"><span><i style="border-top:6px solid var(--accent)"></i>Travaillé</span><span><i style="border-top:2px dashed var(--ink)"></i>Prévu</span><span id="legSchool" hidden><i style="border-top:6px solid var(--school)"></i>Cours</span></div>
+        <div class="legend"><span><i style="border-top:6px solid var(--accent)"></i>Travaillé</span><span><i style="border-top:2px dashed var(--ink)"></i>Prévu</span><span id="legSchool" hidden><i style="border-top:6px solid var(--school)"></i>Cours</span><span id="legCp" hidden><i style="border-top:6px solid var(--cp)"></i>Congé</span></div>
       </div>
     </div>
     <div class="panel">
@@ -180,6 +181,7 @@
         <div class="actions">
           <span class="num" id="hTotal" style="align-self:center;font-weight:600"></span>
           <button class="btn primary" id="hReport">Envoyer le relevé</button>
+          <button class="btn" id="hCp">Congés</button>
           <button class="btn ghost" id="hExport">CSV</button>
         </div>
       </div>
@@ -195,7 +197,7 @@
           <h2 id="pTitle">—</h2>
           <button class="iconbtn" id="pNext" aria-label="Semaine suivante">›</button>
         </div>
-        <button class="btn ghost" id="pCopy">Copier la semaine précédente</button>
+        <div class="actions"><button class="btn" id="pCp">Poser des congés</button><button class="btn ghost" id="pCopy">Copier la semaine précédente</button></div>
       </div>
       <div id="pRange" class="label" style="text-transform:none;letter-spacing:0;font-weight:400"></div>
       <label class="check school-toggle" id="pSchoolBox" hidden><input type="checkbox" id="pSchool"> <span><b>Semaine de cours</b> (alternance) : <span id="pSchoolH">35 h</span> comptées, du lundi au vendredi</span></label>
@@ -209,6 +211,8 @@
     <div class="panel" style="max-width:520px">
       <h2>Réglages</h2>
       <p style="margin:0;color:var(--muted);font-size:13.5px">Le temps travaillé correspond à l'amplitude complète, de l'arrivée au départ : la pause est comprise dans les horaires.</p>
+      <div class="field"><label for="sCp">Heures comptées par jour de congé payé</label><input id="sCp" class="short" type="number" min="0" max="24" step="0.25">
+        <p class="hint">7 h pour 35 h par semaine sur 5 jours. Mettez 0 pour compter les jours de congé sans ajouter d'heures.</p></div>
       <div class="field"><label for="sName">Votre nom (affiché sur le relevé envoyé au patron)</label><input id="sName" class="wide" maxlength="60" autocomplete="name" placeholder="Prénom Nom"></div>
       <label class="check"><input type="checkbox" id="sAlt"> Je suis en alternance</label>
       <div class="field" id="sSchoolF" hidden><label for="sSchool">Heures comptées pour une semaine de cours</label><input id="sSchool" class="short" type="number" min="0" max="60" step="0.5">
@@ -244,6 +248,23 @@
     </div>
   </section>
 </main>
+<!-- ============ CONGÉS PAYÉS ============ -->
+<div class="sheet" id="cpSheet" role="dialog" aria-modal="true" aria-labelledby="cpTitle" hidden>
+  <form class="sheet-inner cp-inner" id="cpForm" novalidate>
+    <div class="sheet-head"><h2 id="cpTitle">Congés payés</h2><button type="button" class="iconbtn" id="cpClose" aria-label="Fermer">✕</button></div>
+    <div class="fields">
+      <div class="field"><label for="cpFrom">Du</label><input id="cpFrom" type="date"></div>
+      <div class="field"><label for="cpTo">Au (inclus)</label><input id="cpTo" type="date"></div>
+    </div>
+    <div class="cp-days" id="cpDays" aria-label="Jours de la période"></div>
+    <div>
+      <p class="err" id="cpErr" role="alert" hidden></p>
+      <p class="hint" id="cpSum"></p>
+    </div>
+    <div class="sheet-actions"><button type="submit" class="btn primary" id="cpSave">Enregistrer les congés</button><button type="button" class="btn" id="cpCancel">Annuler</button></div>
+  </form>
+</div>
+
 <!-- ============ RELEVÉ À ENVOYER ============ -->
 <div class="sheet" id="report" role="dialog" aria-modal="true" aria-labelledby="rTitle" hidden>
   <div class="sheet-inner">

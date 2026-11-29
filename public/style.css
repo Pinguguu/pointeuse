@@ -12,6 +12,7 @@
   --out: #2346c9; --out-soft: #e3e9fb;
   --off: #a2610a; --off-soft: #fbeeda;
   --school: #6b3fb5; --school-soft: #eee6fa;
+  --cp: #0e7c86; --cp-soft: #dff3f4;
   --warn: #b3261e;
   --display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
   --body: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
@@ -21,13 +22,13 @@
   --paper: #0f1420; --card: #171e2d; --ink: #e6ebf4; --muted: #94a0b6; --line: #2a3448;
   --accent: #8ea6ff; --accent-soft: #1f2a4a;
   --in: #5fd3a0; --in-soft: #143327; --out: #8ea6ff; --out-soft: #1f2a4a;
-  --off: #f0b35e; --off-soft: #3a2a12; --school: #b99bf0; --school-soft: #2c2142; --warn: #ff8a80; color-scheme: dark;
+  --off: #f0b35e; --off-soft: #3a2a12; --school: #b99bf0; --school-soft: #2c2142; --cp: #5cc8d0; --cp-soft: #10333a; --warn: #ff8a80; color-scheme: dark;
 } }
 :root[data-theme="dark"] {
   --paper: #0f1420; --card: #171e2d; --ink: #e6ebf4; --muted: #94a0b6; --line: #2a3448;
   --accent: #8ea6ff; --accent-soft: #1f2a4a;
   --in: #5fd3a0; --in-soft: #143327; --out: #8ea6ff; --out-soft: #1f2a4a;
-  --off: #f0b35e; --off-soft: #3a2a12; --school: #b99bf0; --school-soft: #2c2142; --warn: #ff8a80; color-scheme: dark;
+  --off: #f0b35e; --off-soft: #3a2a12; --school: #b99bf0; --school-soft: #2c2142; --cp: #5cc8d0; --cp-soft: #10333a; --warn: #ff8a80; color-scheme: dark;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -137,6 +138,7 @@ time-pick > select.tsel:disabled { opacity: .45; }
 .wb .track { position: relative; width: 100%; max-width: 38px; height: 110px; background: var(--paper); border-radius: 6px; overflow: hidden; }
 .wb .fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--accent); border-radius: 6px 6px 0 0; }
 .wb .fill.school { background: var(--school); }
+.wb .fill.cp { background: var(--cp); }
 .wb .plan { position: absolute; left: -2px; right: -2px; border-top: 2px dashed var(--ink); opacity: .55; }
 .wb.off .track { background: repeating-linear-gradient(45deg, var(--off-soft) 0 6px, transparent 6px 12px); }
 .wb.today .d { color: var(--accent); font-weight: 700; }
@@ -154,6 +156,7 @@ time-pick > select.tsel:disabled { opacity: .45; }
 .chip.in { background: var(--in-soft); color: var(--in); }
 .chip.off { background: var(--off-soft); color: var(--off); }
 .chip.school { background: var(--school-soft); color: var(--school); }
+.chip.cp { background: var(--cp-soft); color: var(--cp); }
 .chip.open { background: var(--accent-soft); color: var(--accent); }
 .chip.miss { background: var(--paper); color: var(--muted); }
 
@@ -257,3 +260,14 @@ time-pick > select.tsel:disabled { opacity: .45; }
 /* Liens d'action (mot de passe oublié, retour) */
 .linkbtn { justify-self: start; border: 0; background: none; padding: 4px 0; color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .ok { font-size: 14px; color: var(--in); font-weight: 600; margin: 0; }
+
+/* Congés payés : choix d'une période */
+.cp-inner { grid-template-rows: auto auto minmax(0, 1fr) auto auto; }
+.cp-inner input[type="date"] { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-size: 16px; }
+.cp-days { overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 10px; display: grid; min-height: 120px; }
+.cp-day { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.cp-day:last-child { border-bottom: 0; }
+.cp-day input { width: 20px; height: 20px; accent-color: var(--cp); flex: none; }
+.cp-day .dn { text-transform: capitalize; font-weight: 500; }
+.cp-day small { margin-left: auto; color: var(--muted); font-size: 12.5px; text-align: right; }
+.cp-day.locked { color: var(--muted); }
