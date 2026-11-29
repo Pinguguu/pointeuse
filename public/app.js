@@ -667,7 +667,7 @@
       const { d, e, w, sc } = r, we = d.getDay() === 0 || d.getDay() === 6, mid = yy + RH / 2;
       text(dayName(d).replace(/^./, s => s.toUpperCase()), P, mid, `${we ? 400 : 500} 15px ${RF.body}`, we ? RC.muted : RC.ink);
       // Congé ou jour off : libellé en couleur, puis la note éventuelle juste après.
-      const label = e && e.cp ? ["Congé payé", RC.cp] : e && e.off ? ["Jour off", RC.off] : null;
+      const label = e && e.cp ? ["Congé", RC.cp] : e && e.off ? ["Jour off", RC.off] : null;
       if (label) {
         c.font = `600 15px ${RF.body}`; const lw = c.measureText(label[0]).width;
         text(label[0], xT, mid, c.font, label[1]);
@@ -691,7 +691,7 @@
     const parts = [`${nDays} jour${nDays > 1 ? "s" : ""} travaillé${nDays > 1 ? "s" : ""}`];
     const each = (n, m) => m ? ` (${dur(m)}${n > 1 ? " chacun" : ""})` : "";
     if (nSchool) parts.push(`${nSchool} jour${nSchool > 1 ? "s" : ""} de cours${each(nSchool, schoolPerDay())}`);
-    if (nCp) parts.push(`${nCp} jour${nCp > 1 ? "s" : ""} de congé payé${each(nCp, cpMin())}`);
+    if (nCp) parts.push(`${nCp} jour${nCp > 1 ? "s" : ""} de congé${each(nCp, cpMin())}`);
     parts.push(`${nOff} jour${nOff > 1 ? "s" : ""} off`);
     if (nDays && !nSchool && !nCp) parts.push(`moyenne ${dur(work / nDays)} par jour`);
     text(parts.join(" · "), P, yy, `400 14px ${RF.body}`, RC.muted);
