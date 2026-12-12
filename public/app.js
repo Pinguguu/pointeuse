@@ -197,7 +197,7 @@
     if (err && (err.status !== 0 || !last)) { showAuth(err.inviteRequired, err.status === 0 ? err.message : ""); return; }
     const firstOpen = !me;
     me = r ? r.user.username : last; offline = !r;
-    if (r) { account = r.user; S.team = r.team || { manager: false, weeks: {} }; lsWrite("pointeuse-team:" + me, S.team); }
+    if (r) { account = r.user; S.team = r.team || { manager: false, weeks: {} }; lsWrite("pointeuse-team:" + me, S.team); pTeam = null; }
     else S.team = { manager: false, weeks: {}, ...lsRead("pointeuse-team:" + me) };
     try { localStorage.setItem("pointeuse-user", me); } catch {}
     S.months = {}; S.plans = {}; S.school = {}; S.settings = { ...DEFAULTS };
@@ -501,8 +501,9 @@
 
     const nm = addDays(mon, 7), plan = S.plans[ymd(nm)] || {}, nSchool = altOn() && !!S.school[ymd(nm)];
     const nCp = [0, 1, 2, 3, 4, 5, 6].some(i => (entry(ymd(addDays(nm, i))) || {}).cp);
-    $("nTitle").textContent = `Semaine prochaine · S${isoWeek(nm)}${nSchool ? " · cours" : ""}`;
-    if (!Object.keys(plan).length && !nSchool && !nCp) {
+    $("nTitle").textContent = `Semaine prochaine · S${isoWeek(nm)}${S.team.weeks[ymd(nm)] ? " · publiée" : nSchool ? " · cours" : ""}`;
+    const nPub = !!S.team.weeks[ymd(nm)];
+    if (!Object.keys(plan).length && !nSchool && !nCp && !nPub) {
       $("nBody").innerHTML = `<p style="margin:0;color:var(--muted)">Le planning du ${fr(nm, { day: "numeric", month: "long" })} au ${fr(addDays(nm, 6), { day: "numeric", month: "long" })} n'est pas encore renseigné.</p>`;
       $("nEdit").textContent = "Renseigner le planning"; $("nEdit").className = "btn primary";
     } else {
@@ -510,7 +511,7 @@
       for (let i = 0; i < 7; i++) { const x = addDays(nm, i), xs = ymd(x), p = workPlan(xs), cp = !!(entry(xs) || {}).cp, sc = !cp && isSchoolDay(xs), pm = cp ? cpMin() : sc ? schoolPerDay() : planned(p); tot += pm || 0;
         r.push(`<div><span class="num" style="text-transform:capitalize">${dayName(x)}</span><span class="num">${cp ? '<span class="chip cp">Congé payé</span>' : sc ? '<span class="chip school">Cours</span>' : p ? (p.off ? '<span class="chip off">Repos</span>' : planText(p)) : '<span style="color:var(--muted)">—</span>'}</span><span class="num">${pm ? dur(pm) : ""}</span></div>`); }
       $("nBody").innerHTML = `<div class="plan-mini">${r.join("")}</div><div class="ptotal"><span>Total prévu</span><span class="num">${dur(tot)}</span></div>`;
-      $("nEdit").textContent = "Modifier le planning"; $("nEdit").className = "btn";
+      $("nEdit").textContent = nPub ? "Voir le planning" : "Modifier le planning"; $("nEdit").className = "btn";
     }
   }
   $("nEdit").onclick = () => { pWeek = addDays(monday(now()), 7); pDraft = null; pSchoolDraft = null; setTab("plan"); };
@@ -755,15 +756,9 @@
     $("pPubNote").hidden = !tw; $("pEditActions").hidden = !!tw; $("pCopy").hidden = !!tw;
     if (tw) $("pPubNote").textContent = `Planning publié par le responsable le ${fr(new Date(tw.publishedAt), { day: "numeric", month: "long" })} à ${hm(new Date(tw.publishedAt))} : lecture seule.`;
     loadPlanTeam();
+    $("pTotalRow").hidden = !!tw;
     if (tw) {
-      let tot = 0; const rr = [];
-      for (let i = 0; i < 7; i++) {
-        const x = addDays(mon, i), ds = ymd(x), p = tw.days[ds], cp = (entry(ds) || {}).cp, pm = cp ? cpMin() : planned(p);
-        tot += pm || 0;
-        const what = cp ? '<span class="chip cp">Congé payé</span>' : p && p.off ? '<span class="chip off">Repos</span>' : p ? `<span class="num">${shiftLines(p).join(" · ")}</span>` : '<span class="hint">—</span>';
-        rr.push(`<div class="prow school"><span class="dn">${fr(x, { weekday: "long", day: "numeric" })}</span><span class="schoolcell">${what}</span><span class="tot num">${pm ? dur(pm) : ""}</span></div>`);
-      }
-      $("pSchoolBox").hidden = true; $("pList").innerHTML = rr.join(""); $("pTotal").textContent = dur(tot);
+      $("pSchoolBox").hidden = true; $("pList").innerHTML = "";
       return;
     }
     const r = []; let tot = 0, sch = schoolDraft();
@@ -946,7 +941,7 @@
     });
     return { people, days, lo, hi };
   }
-  function teamTimelineHtml(t, rows) {
+  function teamTimelineHtml(t, rows, title) {
     if (!t.members.length) return `<p class="hint">Personne dans l'équipe pour l'instant.</p>`;
     const tl = timeline(t, rows), span = tl.hi - tl.lo, at = x => ((x - tl.lo) / span) * 100;
     const marks = []; for (let x = tl.lo; x <= tl.hi; x += 2) marks.push(x);
@@ -967,13 +962,16 @@
         <div class="tl-axis"><span></span><div class="tl-scale">${axis}</div><span></span></div>${rowsHtml}</section>`;
     }).join("");
     const legend = tl.people.map(p => `<span class="tl-who" style="--c:${p.c}"><i></i>${esc(p.name)} <b>${dur(p.total).replace(" h ", "h").replace("h00", "h")}</b></span>`).join("");
-    const head = t.days.map(ds => `<th>${fr(parse(ds), { weekday: "short" }).replace(".", "")}</th>`).join("");
+    // Sur téléphone, le récap se resserre : jours en une lettre, « C » pour congé, « Tot. » et « J ».
+    const head = t.days.map(ds => { const w = fr(parse(ds), { weekday: "short" }).replace(".", ""); return `<th><span class="lg">${w}</span><span class="sm">${w[0].toUpperCase()}</span></th>`; }).join("");
     const recap = tl.people.map(p => `<tr><td><span class="tl-who" style="--c:${p.c}"><i></i>${esc(p.name)}</span></td>${tl.days.map(d => {
       const it = d.items.find(x => x.p.id === p.id);
-      return `<td>${!it ? "" : it.segs ? dur(it.min).replace(" h ", "h").replace("h00", "h") : '<span class="tl-cp">Congé</span>'}</td>`;
+      return `<td>${!it ? "" : it.segs ? dur(it.min).replace(" h ", "h").replace("h00", "h").replace(/h$/, '<span class="tl-h">h</span>') : '<span class="tl-cp"><span class="lg">Congé</span><span class="sm">C</span></span>'}</td>`;
     }).join("")}<td class="tl-tot">${dur(p.total).replace(" h ", "h").replace("h00", "h")}</td><td>${p.days}</td></tr>`).join("");
-    return `<div class="tl"><div class="tl-legend">${legend}</div><div class="tl-days">${days}</div>
-      <div class="tl-recap"><table><thead><tr><th>Récapitulatif</th>${head}<th>Total</th><th>Jours</th></tr></thead><tbody>${recap}</tbody></table></div></div>`;
+    const top = title ? `<div><div class="tl-k">Planning de salle</div><h2 class="tl-title">${esc(title)}</h2></div>` : "";
+    const foot = title ? `<p class="tl-foot">Publié avec Pointeuse · pointillés = coupure<span class="tl-cnote"> · C = congé</span></p>` : "";
+    return `<div class="tl">${top}<div class="tl-legend">${legend}</div><div class="tl-days">${days}</div>
+      <div class="tl-recap"><h3 class="tl-rh">Récapitulatif</h3><table><thead><tr><th></th>${head}<th><span class="lg">Total</span><span class="sm">Tot.</span></th><th><span class="lg">Jours</span><span class="sm">J</span></th></tr></thead><tbody>${recap}</tbody></table></div>${foot}</div>`;
   }
 
   // Barre trop étroite pour son horaire : texte plus petit, sinon écrit juste à droite de la barre.
@@ -1213,7 +1211,7 @@
     if (pTeam && pTeam.days[0] === key) { $("pTeamPanel").hidden = false; return; }
     let r; try { r = await api("GET", "/api/team/" + key); } catch { return; }
     if (ticket !== pTeamTicket || !r.published) return;
-    pTeam = r; $("pTeamGrid").innerHTML = teamTimelineHtml(r, r.published.rows); $("pTeamPanel").hidden = false; fitBars($("pTeamGrid"));
+    pTeam = r; $("pTeamGrid").innerHTML = teamTimelineHtml(r, r.published.rows, weekLabel(pWeek)); $("pTeamPanel").hidden = false; fitBars($("pTeamGrid"));
   }
   $("pTeamImage").onclick = () => pTeam && showTeamImage(pTeam, pTeam.published.rows, pWeek, $("pTeamImage"));
   $("pTeamPrint").onclick = () => pTeam && printTeam(pTeam, pTeam.published.rows, pWeek);
