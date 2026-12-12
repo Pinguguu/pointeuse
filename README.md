@@ -54,7 +54,18 @@ Prérequis (les mêmes que pour le carnet de dégustation, s'il envoie déjà de
 
 Tant que ce n'est pas configuré, « Mot de passe oublié ? » répond que la récupération n'est pas encore en place, et l'outil manuel ci-dessous reste disponible. Les comptes créés avant l'arrivée des e-mails n'ont pas d'adresse : un bandeau leur demande d'en ajouter une dans **Réglages**.
 
-### 5. Partager
+### 5. Responsable du planning d'équipe
+
+Dans `wrangler.jsonc`, mettez votre identifiant dans `MANAGERS` (par exemple `"MANAGERS": "pingugu"` ; plusieurs responsables : séparés par des virgules), puis enregistrez sur GitHub (commit sur `main`). Un onglet **Équipe** apparaît alors pour ce compte uniquement :
+
+- une grille de la semaine, une ligne par membre, une case par jour (horaires, coupure ou repos), avec les congés posés par chacun ;
+- **Membres** : les comptes qui apparaissent dans la grille (par défaut, tous) ; le nom affiché est celui que chacun a mis dans ses Réglages ;
+- le brouillon s'enregistre tout seul et reste invisible ; **Publier pour l'équipe** le rend visible à tous ;
+- **Image (WhatsApp)** et **Imprimer** (A4 paysage).
+
+Une fois la semaine publiée, chaque membre la voit dans **Planning**, en lecture seule, avec toute l'équipe ; ses propres horaires deviennent son « prévu » (pointage prérempli, écart au planning). Un bandeau signale chaque nouvelle publication. Sans `MANAGERS`, il n'y a pas d'onglet Équipe.
+
+### 6. Partager
 
 Ouvrez `https://pointeuse.<votre-sous-domaine>.workers.dev`, créez votre compte, puis envoyez l'adresse et le code d'invitation à vos collègues.
 
@@ -98,6 +109,7 @@ Chaque compte a de petits documents JSON dans la table `docs` :
 - `m-2026-10` : les jours pointés d'un mois (`{"days": {"2026-10-28": {"in": "10:00", "out": "15:30"}}}`, ou `{"off": true}`, avec une `note` facultative) ;
 - `m-…` : un jour peut aussi avoir une coupure (`in2`, `out2`, second service), ou être un congé payé (`"cp": true`) ;
 - `p-2026-10-26` : le planning de la semaine qui commence ce lundi (`start`, `end`, `start2`, `end2` ou `off`), et `"school": true` pour une semaine de cours ;
+- Planning d'équipe : table `team_weeks` (une ligne par semaine, `draft` et `published`, chacun `{"rows": {idDuCompte: {jour: horaires}}}`) et `team_meta` (liste des membres).
 - `settings` : la durée hebdomadaire de référence (`weekly`), le nom affiché sur le relevé (`name`), l'option alternance (`alt`) les heures comptées pour une semaine de cours (`school`, 35 par défaut, réparties du lundi au vendredi) et par jour de congé payé (`cp`, 7 par défaut).
 
 Le serveur ne garde que ces champs, au bon format (heures `HH:MM`, notes de 80 caractères au plus).

@@ -90,6 +90,9 @@ const SCHEMA = [
      PRIMARY KEY (user_id, id))`,
   `CREATE TABLE IF NOT EXISTS attempts (key TEXT NOT NULL, ts INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS attempts_key ON attempts(key, ts)`,
+  `CREATE TABLE IF NOT EXISTS team_weeks (
+     week TEXT PRIMARY KEY, draft TEXT, published TEXT, published_at TEXT, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS team_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS password_resets (
      token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
      expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)`,
@@ -428,7 +431,7 @@ async function listDocs(env, request) {
   const { results } = await env.DB.prepare('SELECT id, data FROM docs WHERE user_id = ? LIMIT ?').bind(user.id, MAX_DOCS).all();
   const docs = {};
   for (const r of results) { try { docs[r.id] = JSON.parse(r.data); } catch (e) { /* ligne illisible : ignorée */ } }
-  return json({ user: publicUser(env, user.username, user.email), docs });
+  return json({ user: publicUser(env, user.username, user.email), docs, team: await myTeamWeeks(env, user) });
 }
 
 async function putDoc(env, request, rawId) {
@@ -451,6 +454,129 @@ async function putDoc(env, request, rawId) {
      ON CONFLICT(user_id, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`
   ).bind(user.id, id, JSON.stringify(clean), new Date().toISOString()).run();
   return json({ ok: true });
+}
+
+/* ---------- planning d'équipe (responsable → serveurs) ---------- */
+// Le responsable (identifiants listés dans MANAGERS) prépare un brouillon par semaine, puis le publie.
+// Chaque compte de l'équipe lit le planning publié, en lecture seule ; ses propres horaires y deviennent
+// son « prévu ». Une semaine = une ligne de team_weeks ; rows = { idDuCompte: { "AAAA-MM-JJ": horaires } }.
+const isManager = (env, username) => String(env.MANAGERS || '').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean).includes(username);
+const WEEK_RE = /^\d{4}-\d{2}-\d{2}$/;
+function weekDays(week) {
+  if (!WEEK_RE.test(week)) throw new HttpError(400, 'Semaine invalide.');
+  const d0 = new Date(week + 'T00:00:00Z');
+  if (Number.isNaN(d0.getTime()) || d0.getUTCDay() !== 1) throw new HttpError(400, 'La semaine doit commencer un lundi.');
+  return Array.from({ length: 7 }, (_, i) => new Date(d0.getTime() + i * 864e5).toISOString().slice(0, 10));
+}
+const parseJson = (s) => { try { return s ? JSON.parse(s) : null; } catch (e) { return null; } };
+
+// Comptes avec le nom affiché sur leur relevé (Réglages), sinon leur identifiant.
+async function accounts(env) {
+  const { results } = await env.DB.prepare(
+    "SELECT u.id AS id, u.username AS username, d.data AS settings FROM users u LEFT JOIN docs d ON d.user_id = u.id AND d.id = 'settings'"
+  ).all();
+  return results.map((r) => ({ id: r.id, username: r.username, name: ((parseJson(r.settings) || {}).name || '').trim() || r.username }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+}
+async function teamMembers(env, all) {
+  const row = await env.DB.prepare("SELECT value FROM team_meta WHERE key = 'members'").first();
+  const ids = parseJson(row && row.value);
+  return Array.isArray(ids) ? all.filter((a) => ids.includes(a.id)) : all; // pas encore réglé : tout le monde
+}
+
+// Congés posés par les membres sur la semaine (pour ne pas planifier quelqu'un d'absent).
+async function teamLeave(env, ids, days) {
+  const months = [...new Set(days.map((d) => 'm-' + d.slice(0, 7)))];
+  if (!ids.length) return {};
+  const { results } = await env.DB.prepare(
+    `SELECT user_id, data FROM docs WHERE id IN (${months.map(() => '?').join(',')}) AND user_id IN (${ids.map(() => '?').join(',')})`
+  ).bind(...months, ...ids).all();
+  const leave = {};
+  for (const r of results) {
+    const m = (parseJson(r.data) || {}).days || {};
+    for (const ds of days) if (m[ds] && m[ds].cp) (leave[r.user_id] = leave[r.user_id] || []).push(ds);
+  }
+  return leave;
+}
+
+function cleanRows(body, days, memberIds) {
+  const src = body && typeof body.rows === 'object' && !Array.isArray(body.rows) ? body.rows : {};
+  const rows = {};
+  for (const id of memberIds) {
+    if (!src[id] || typeof src[id] !== 'object') continue;
+    const picked = {};
+    for (const ds of days) if (src[id][ds]) picked[ds] = src[id][ds];
+    const { days: clean } = cleanDoc('p-' + days[0], { days: picked });
+    if (Object.keys(clean).length) rows[id] = clean;
+  }
+  return { rows };
+}
+
+async function getTeamWeek(env, request, week) {
+  const user = await requireUser(env, request);
+  const days = weekDays(week), manager = isManager(env, user.username);
+  const all = await accounts(env), members = await teamMembers(env, all);
+  const row = await env.DB.prepare('SELECT draft, published, published_at FROM team_weeks WHERE week = ?').bind(week).first();
+  const out = {
+    manager, me: user.id, days,
+    members: members.map((a) => ({ id: a.id, name: a.name })),
+    leave: await teamLeave(env, members.map((a) => a.id), days),
+    published: parseJson(row && row.published), publishedAt: (row && row.published_at) || null,
+  };
+  if (manager) {
+    out.draft = parseJson(row && row.draft);
+    out.accounts = all.map((a) => ({ id: a.id, name: a.name, username: a.username, inTeam: members.some((m) => m.id === a.id) }));
+  }
+  return json(out);
+}
+
+async function requireManager(env, request) {
+  const user = await requireUser(env, request);
+  if (!isManager(env, user.username)) throw new HttpError(403, 'Réservé au responsable du planning.');
+  return user;
+}
+
+async function putTeamWeek(env, request, week) {
+  await requireManager(env, request);
+  const days = weekDays(week), members = await teamMembers(env, await accounts(env));
+  const draft = cleanRows(await readJson(request), days, members.map((a) => a.id));
+  await env.DB.prepare(
+    `INSERT INTO team_weeks (week, draft, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(week) DO UPDATE SET draft = excluded.draft, updated_at = excluded.updated_at`
+  ).bind(week, JSON.stringify(draft), new Date().toISOString()).run();
+  return json({ draft });
+}
+
+async function publishTeamWeek(env, request, week) {
+  await requireManager(env, request);
+  weekDays(week);
+  const row = await env.DB.prepare('SELECT draft FROM team_weeks WHERE week = ?').bind(week).first();
+  if (!row || !row.draft) throw new HttpError(400, 'Le planning de cette semaine est vide : rien à publier.');
+  const at = new Date().toISOString();
+  await env.DB.prepare('UPDATE team_weeks SET published = draft, published_at = ?, updated_at = ? WHERE week = ?').bind(at, at, week).run();
+  return json({ published: parseJson(row.draft), publishedAt: at });
+}
+
+async function putTeamMembers(env, request) {
+  await requireManager(env, request);
+  const body = await readJson(request);
+  const all = await accounts(env), wanted = Array.isArray(body.members) ? body.members.map(String) : [];
+  const ids = all.filter((a) => wanted.includes(a.id)).map((a) => a.id);
+  await env.DB.prepare("INSERT INTO team_meta (key, value) VALUES ('members', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(JSON.stringify(ids)).run();
+  return json({ members: ids });
+}
+
+// Plannings publiés qui concernent ce compte (4 semaines passées et à venir), joints à /api/docs.
+async function myTeamWeeks(env, user) {
+  const since = new Date(Date.now() - 35 * 864e5).toISOString().slice(0, 10);
+  const { results } = await env.DB.prepare('SELECT week, published, published_at FROM team_weeks WHERE published IS NOT NULL AND week >= ?').bind(since).all();
+  const weeks = {};
+  for (const r of results) {
+    const rows = (parseJson(r.published) || {}).rows || {};
+    weeks[r.week] = { publishedAt: r.published_at, days: rows[user.id] || {} };
+  }
+  return { manager: isManager(env, user.username), weeks };
 }
 
 /* ---------- routage ---------- */
@@ -479,6 +605,11 @@ async function route(request, env, ctx) {
   if (path === '/api/docs' && method === 'GET') return listDocs(env, request);
   const m = /^\/api\/docs\/([^/]+)$/.exec(path);
   if (m && method === 'PUT') return putDoc(env, request, m[1]);
+  if (path === '/api/team-members' && method === 'PUT') return putTeamMembers(env, request);
+  const t = /^\/api\/team\/(\d{4}-\d{2}-\d{2})(\/publish)?$/.exec(path);
+  if (t && !t[2] && method === 'GET') return getTeamWeek(env, request, t[1]);
+  if (t && !t[2] && method === 'PUT') return putTeamWeek(env, request, t[1]);
+  if (t && t[2] && method === 'POST') return publishTeamWeek(env, request, t[1]);
   throw new HttpError(404, 'Introuvable.');
 }
 

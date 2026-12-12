@@ -127,11 +127,13 @@
     <button class="btn primary" id="openBadge">Pointer</button>
   </header>
   <div class="notice" id="syncNotice" hidden></div>
+  <div class="notice" id="teamNotice" hidden><span id="teamNoticeTxt"></span> <button type="button" class="linkbtn" id="teamNoticeGo">Voir le planning</button></div>
   <div class="notice" id="mailNotice" hidden>Ajoutez votre adresse e-mail pour pouvoir récupérer votre mot de passe si vous l'oubliez. <button type="button" class="linkbtn" id="mailGo">Ajouter mon e-mail</button></div>
   <nav class="tabs" role="tablist">
     <button class="tab" role="tab" data-tab="dash" aria-selected="true">Tableau de bord</button>
     <button class="tab" role="tab" data-tab="hist" aria-selected="false">Historique</button>
     <button class="tab" role="tab" data-tab="plan" aria-selected="false">Planning</button>
+    <button class="tab" role="tab" data-tab="team" aria-selected="false" id="tabTeam" hidden>Équipe</button>
     <button class="tab" role="tab" data-tab="set" aria-selected="false">Réglages</button>
   </nav>
 
@@ -189,7 +191,7 @@
     </div>
   </section>
 
-  <section data-view="plan" hidden>
+  <section data-view="plan" hidden style="display:grid;gap:20px">
     <div class="panel">
       <div class="panel-head">
         <div class="mnav">
@@ -200,10 +202,39 @@
         <div class="actions"><button class="btn" id="pCp">Poser des congés</button><button class="btn ghost" id="pCopy">Copier la semaine précédente</button></div>
       </div>
       <div id="pRange" class="label" style="text-transform:none;letter-spacing:0;font-weight:400"></div>
+      <p class="pub-note" id="pPubNote" hidden></p>
       <label class="check school-toggle" id="pSchoolBox" hidden><input type="checkbox" id="pSchool"> <span><b>Semaine de cours</b> (alternance) : <span id="pSchoolH">35 h</span> comptées, du lundi au vendredi</span></label>
       <div id="pList"></div>
       <div class="ptotal"><span>Total prévu</span><span class="num" id="pTotal">0 h 00</span></div>
-      <div class="actions"><button class="btn primary" id="pSave">Enregistrer le planning</button><button class="btn ghost" id="pClear">Vider la semaine</button></div>
+      <div class="actions" id="pEditActions"><button class="btn primary" id="pSave">Enregistrer le planning</button><button class="btn ghost" id="pClear">Vider la semaine</button></div>
+    </div>
+    <div class="panel" id="pTeamPanel" hidden>
+      <div class="panel-head"><h2>Toute l'équipe</h2>
+        <div class="actions"><button class="btn" id="pTeamImage">Image (WhatsApp)</button><button class="btn" id="pTeamPrint">Imprimer</button></div></div>
+      <div class="tgrid-wrap" id="pTeamGrid"></div>
+    </div>
+  </section>
+
+  <!-- Planning de l'équipe : réservé au responsable (MANAGERS) -->
+  <section data-view="team" hidden>
+    <div class="panel">
+      <div class="panel-head">
+        <div class="mnav">
+          <button class="iconbtn" id="tPrev" aria-label="Semaine précédente">‹</button>
+          <h2 id="tTitle">—</h2>
+          <button class="iconbtn" id="tNext" aria-label="Semaine suivante">›</button>
+        </div>
+        <div class="actions"><button class="btn" id="tCopy">Copier la semaine précédente</button><button class="btn ghost" id="tMembers">Membres</button></div>
+      </div>
+      <div id="tRange" class="label" style="text-transform:none;letter-spacing:0;font-weight:400"></div>
+      <p class="pub-note" id="tStatus"></p>
+      <div class="tgrid-wrap" id="tGrid"><p class="hint">Chargement…</p></div>
+      <p class="hint">Touchez une case pour choisir les horaires. Le brouillon s'enregistre tout seul ; l'équipe ne voit la semaine qu'une fois publiée.</p>
+      <div class="actions">
+        <button class="btn primary" id="tPublish">Publier pour l'équipe</button>
+        <button class="btn" id="tImage">Image (WhatsApp)</button>
+        <button class="btn" id="tPrint">Imprimer</button>
+      </div>
     </div>
   </section>
 
@@ -248,6 +279,41 @@
     </div>
   </section>
 </main>
+<!-- ============ ÉQUIPE : horaires d'une case ============ -->
+<div class="sheet" id="tcSheet" role="dialog" aria-modal="true" aria-labelledby="tcTitle" hidden>
+  <form class="sheet-inner tc-inner" id="tcForm" novalidate>
+    <div class="sheet-head"><h2 id="tcTitle">Horaires</h2><button type="button" class="iconbtn" id="tcClose" aria-label="Fermer">✕</button></div>
+    <p class="tc-warn" id="tcWarn" hidden></p>
+    <div class="presets" id="tcPresets"></div>
+    <div class="fields">
+      <div class="field"><label for="tcStart-h">Début</label><time-pick id="tcStart"></time-pick></div>
+      <div class="field"><label for="tcEnd-h" id="tcEndLbl">Fin</label><time-pick id="tcEnd"></time-pick></div>
+    </div>
+    <label class="check"><input type="checkbox" id="tcCut"> Coupure</label>
+    <div class="fields" id="tcCutRow" hidden>
+      <div class="field"><label for="tcStart2-h">Reprise</label><time-pick id="tcStart2"></time-pick></div>
+      <div class="field"><label for="tcEnd2-h">Fin</label><time-pick id="tcEnd2"></time-pick></div>
+    </div>
+    <p class="err" id="tcErr" role="alert" hidden></p>
+    <div class="sheet-actions">
+      <button type="submit" class="btn primary">Enregistrer</button>
+      <button type="button" class="btn" id="tcOff">Repos</button>
+      <button type="button" class="btn ghost" id="tcClear">Vider la case</button>
+    </div>
+  </form>
+</div>
+
+<!-- ============ ÉQUIPE : membres ============ -->
+<div class="sheet" id="tmSheet" role="dialog" aria-modal="true" aria-labelledby="tmTitle" hidden>
+  <form class="sheet-inner cp-inner" id="tmForm" novalidate>
+    <div class="sheet-head"><h2 id="tmTitle">Membres de l'équipe</h2><button type="button" class="iconbtn" id="tmClose" aria-label="Fermer">✕</button></div>
+    <p class="hint">Cochez les comptes qui apparaissent dans le planning. Le nom affiché est celui que chacun a mis dans ses Réglages.</p>
+    <div class="cp-days" id="tmList"></div>
+    <div></div>
+    <div class="sheet-actions"><button type="submit" class="btn primary">Enregistrer</button><button type="button" class="btn" id="tmCancel">Annuler</button></div>
+  </form>
+</div>
+
 <!-- ============ CONGÉS PAYÉS ============ -->
 <div class="sheet" id="cpSheet" role="dialog" aria-modal="true" aria-labelledby="cpTitle" hidden>
   <form class="sheet-inner cp-inner" id="cpForm" novalidate>
@@ -279,5 +345,7 @@
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/app.js"></script>
+<!-- Zone imprimée (planning de la semaine), vide et masquée à l'écran -->
+<div id="printArea" aria-hidden="true"></div>
 </body>
 </html>

@@ -271,3 +271,48 @@ time-pick > select.tsel:disabled { opacity: .45; }
 .cp-day .dn { text-transform: capitalize; font-weight: 500; }
 .cp-day small { margin-left: auto; color: var(--muted); font-size: 12.5px; text-align: right; }
 .cp-day.locked { color: var(--muted); }
+
+/* ---------- Planning d'équipe ---------- */
+.pub-note { margin: 0; font-size: 14px; color: var(--muted); background: var(--paper); border-radius: 10px; padding: 8px 12px; }
+.pub-note.ok { color: var(--in); background: var(--in-soft); }
+.pub-note.warn { color: var(--off); background: var(--off-soft); }
+.tgrid-wrap { overflow-x: auto; overscroll-behavior-x: contain; border: 1px solid var(--line); border-radius: 10px; }
+.tgrid { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 12.5px; }
+.tgrid th, .tgrid td { border-bottom: 1px solid var(--line); padding: 0; text-align: center; vertical-align: middle; }
+.tgrid thead th { background: var(--paper); font-weight: 600; padding: 8px 4px; text-transform: capitalize; }
+.tgrid thead th span { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+.tgrid tbody th { position: sticky; left: 0; z-index: 1; background: var(--card); text-align: left; padding: 8px 10px; font-weight: 600; min-width: 96px; max-width: 130px; overflow-wrap: anywhere; border-right: 1px solid var(--line); }
+.tgrid thead th:first-child { position: sticky; left: 0; z-index: 2; text-align: left; padding-left: 10px; border-right: 1px solid var(--line); }
+.tgrid tbody tr:last-child > * { border-bottom: 0; }
+.tgrid td { font-family: var(--mono); font-variant-numeric: tabular-nums; line-height: 1.35; padding: 6px 3px; min-width: 84px; white-space: nowrap; }
+.tgrid td button { width: 100%; min-height: 48px; border: 1px dashed transparent; border-radius: 8px; background: none; font: inherit; color: inherit; line-height: 1.35; padding: 4px 2px; }
+.tgrid td button:hover { border-color: var(--accent); }
+.tgrid td .add { color: var(--line); font-size: 18px; }
+.tgrid td.on { color: var(--ink); }
+.tgrid td.off { color: var(--off); font-family: var(--body); font-weight: 600; }
+.tgrid td em { font-style: normal; font-family: var(--body); font-weight: 600; color: var(--cp); }
+.tgrid td.cp { background: var(--cp-soft); }
+.tgrid td.tot { font-weight: 600; white-space: nowrap; padding: 6px 10px; }
+.tgrid tr.me > * { background: var(--accent-soft); }
+.presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.presets:empty { display: none; }
+.chip-btn { border: 1px solid var(--line); background: var(--paper); border-radius: 99px; padding: 6px 12px; font-family: var(--mono); font-size: 13px; }
+.chip-btn:hover { border-color: var(--accent); }
+.tc-inner { grid-template-rows: none; overflow: auto; }
+.tc-warn { margin: 0; font-size: 14px; font-weight: 600; color: var(--cp); background: var(--cp-soft); border-radius: 8px; padding: 8px 12px; }
+
+/* ---------- Impression : uniquement le planning de la semaine ---------- */
+#printArea { display: none; }
+@media print {
+  @page { size: A4 landscape; margin: 10mm; }
+  body { background: #fff; padding: 0; }
+  body > *:not(#printArea) { display: none !important; }
+  #printArea { display: block !important; color: #000; font: 11pt var(--body); }
+  #printArea h1 { font-size: 18pt; margin: 0 0 6mm; }
+  #printArea p { font-size: 9pt; color: #444; margin-top: 4mm; }
+  #printArea .tgrid { min-width: 0; width: 100%; font-size: 10pt; border: 1px solid #000; }
+  #printArea .tgrid th, #printArea .tgrid td { border: 1px solid #999; padding: 2mm 1mm; background: #fff !important; color: #000 !important; position: static; }
+  #printArea .tgrid thead th { background: #eee !important; }
+  #printArea .tgrid tr.me > * { background: #fff !important; }
+  #printArea .tgrid td.off, #printArea .tgrid td em { color: #000 !important; }
+}

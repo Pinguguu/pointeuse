@@ -56,7 +56,7 @@
 
   // ---------- État ----------
   const DEFAULTS = { weekly: 35, school: 35, cp: 7 };
-  const S = { months: {}, plans: {}, school: {}, settings: { ...DEFAULTS } };
+  const S = { months: {}, plans: {}, school: {}, team: { manager: false, weeks: {} }, settings: { ...DEFAULTS } };
   const now = () => new Date();
 
   const span = (a, b) => { let x = toMin(b) - toMin(a); if (x < 0) x += 1440; return x; };
@@ -82,7 +82,9 @@
   }
   const planText = p => `${p.start} – ${p.end}${p.start2 && p.end2 ? ` · ${p.start2} – ${p.end2}` : ""}`;
   const entry = ds => (S.months[ds.slice(0, 7)] || {})[ds];
-  const planFor = ds => (S.plans[ymd(monday(parse(ds)))] || {})[ds];
+  // Semaine publiée par le responsable : elle remplace le planning personnel de la semaine.
+  const teamWeek = ds => S.team.weeks[ymd(monday(parse(ds)))];
+  const planFor = ds => { const tw = teamWeek(ds); return tw ? tw.days[ds] : (S.plans[ymd(monday(parse(ds)))] || {})[ds]; };
 
   // Alternance : une semaine de cours compte un forfait (35 h par défaut, voir Réglages), réparti du lundi
   // au vendredi. Un jour pointé ou marqué off garde ses vraies heures ; le forfait ne compte qu'une fois le jour arrivé.
@@ -195,7 +197,8 @@
     if (err && (err.status !== 0 || !last)) { showAuth(err.inviteRequired, err.status === 0 ? err.message : ""); return; }
     const firstOpen = !me;
     me = r ? r.user.username : last; offline = !r;
-    if (r) account = r.user;
+    if (r) { account = r.user; S.team = r.team || { manager: false, weeks: {} }; lsWrite("pointeuse-team:" + me, S.team); }
+    else S.team = { manager: false, weeks: {}, ...lsRead("pointeuse-team:" + me) };
     try { localStorage.setItem("pointeuse-user", me); } catch {}
     S.months = {}; S.plans = {}; S.school = {}; S.settings = { ...DEFAULTS };
     Object.entries(r ? r.docs : lsRead(cacheKey())).forEach(([id, d]) => applyDoc(id, d));
@@ -203,6 +206,9 @@
     Object.entries(pending).forEach(([id, d]) => applyDoc(id, d));
     saveCache();
     $("who").textContent = me; $("aUser").textContent = me; renderAccount();
+    $("tabTeam").hidden = !S.team.manager;
+    if (tab === "team") { if (S.team.manager) loadTeam(); else setTab("dash"); }
+    renderTeamNotice();
     $("auth").hidden = true;
     if (firstOpen) { $("app").hidden = true; $("badge").hidden = false; badgeTouched = false; tickBadge(); }
     renderSync(); render();
@@ -422,6 +428,7 @@
     tab = t; try { localStorage.setItem("pointeuse-tab", t); } catch {}
     document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === t));
     document.querySelectorAll("[data-view]").forEach(v => v.hidden = v.dataset.view !== t);
+    if (t === "team" && me) loadTeam();
     render();
   }
   document.querySelectorAll(".tab").forEach(b => b.onclick = () => {
@@ -744,6 +751,21 @@
     const rel = pKey() === thisMon ? " · cette semaine" : ymd(addDays(monday(now()), 7)) === pKey() ? " · semaine prochaine" : "";
     $("pTitle").textContent = `Semaine ${isoWeek(mon)}`;
     $("pRange").textContent = `Du ${fr(mon, { weekday: "long", day: "numeric", month: "long" })} au ${fr(addDays(mon, 6), { weekday: "long", day: "numeric", month: "long" })}${rel}`;
+    const tw = S.team.weeks[pKey()];
+    $("pPubNote").hidden = !tw; $("pEditActions").hidden = !!tw; $("pCopy").hidden = !!tw;
+    if (tw) $("pPubNote").textContent = `Planning publié par le responsable le ${fr(new Date(tw.publishedAt), { day: "numeric", month: "long" })} à ${hm(new Date(tw.publishedAt))} : lecture seule.`;
+    loadPlanTeam();
+    if (tw) {
+      let tot = 0; const rr = [];
+      for (let i = 0; i < 7; i++) {
+        const x = addDays(mon, i), ds = ymd(x), p = tw.days[ds], cp = (entry(ds) || {}).cp, pm = cp ? cpMin() : planned(p);
+        tot += pm || 0;
+        const what = cp ? '<span class="chip cp">Congé payé</span>' : p && p.off ? '<span class="chip off">Repos</span>' : p ? `<span class="num">${shiftLines(p).join(" · ")}</span>` : '<span class="hint">—</span>';
+        rr.push(`<div class="prow school"><span class="dn">${fr(x, { weekday: "long", day: "numeric" })}</span><span class="schoolcell">${what}</span><span class="tot num">${pm ? dur(pm) : ""}</span></div>`);
+      }
+      $("pSchoolBox").hidden = true; $("pList").innerHTML = rr.join(""); $("pTotal").textContent = dur(tot);
+      return;
+    }
     const r = []; let tot = 0, sch = schoolDraft();
     $("pSchoolBox").hidden = !altOn(); $("pSchool").checked = sch; $("pSchoolH").textContent = `${+S.settings.school || 0} h`;
     for (let i = 0; i < 7; i++) {
@@ -867,6 +889,240 @@
     closeCp(); render();
   };
 
+  // ---------- Planning de l'équipe ----------
+  // Le responsable remplit une grille (une ligne par serveur, une colonne par jour), enregistrée en brouillon,
+  // puis la publie. Tout le monde la voit ensuite en lecture seule dans Planning, avec une image pour WhatsApp
+  // et une version à imprimer.
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const shiftLines = p => !p ? [] : p.off ? ["Repos"] : p.start && p.end ? [`${p.start}–${p.end}`, ...(p.start2 && p.end2 ? [`${p.start2}–${p.end2}`] : [])] : [];
+  const weekLabel = mon => `Semaine ${isoWeek(mon)} · du ${fr(mon, { day: "numeric", month: "long" })} au ${fr(addDays(mon, 6), { day: "numeric", month: "long" })}`;
+  const sameRows = (a, b) => JSON.stringify((a || {}).rows || {}) === JSON.stringify((b || {}).rows || {});
+
+  function teamGridHtml(t, rows, editable) {
+    const head = t.days.map(ds => `<th scope="col">${fr(parse(ds), { weekday: "short" }).replace(".", "")}<span>${parse(ds).getDate()}</span></th>`).join("");
+    const body = t.members.map(mb => {
+      const r = (rows || {})[mb.id] || {}, lv = (t.leave || {})[mb.id] || [];
+      let tot = 0;
+      const cells = t.days.map(ds => {
+        const p = r[ds], cp = lv.includes(ds); tot += planned(p) || 0;
+        const lines = shiftLines(p).map(esc);
+        if (cp) lines.push(`<em>Congé</em>`);
+        const cls = cp && !p ? "cp" : p && p.off ? "off" : p ? "on" : "";
+        const day = fr(parse(ds), { weekday: "long", day: "numeric" });
+        return editable
+          ? `<td class="${cls}"><button type="button" data-u="${esc(mb.id)}" data-d="${ds}" aria-label="${esc(mb.name)}, ${day} : ${lines.length ? shiftLines(p).join(", ") || "congé" : "vide"}">${lines.join("<br>") || "<span class=\"add\">+</span>"}</button></td>`
+          : `<td class="${cls}">${lines.join("<br>")}</td>`;
+      }).join("");
+      return `<tr class="${mb.id === t.me ? "me" : ""}"><th scope="row">${esc(mb.name)}</th>${cells}<td class="tot num">${tot ? dur(tot) : ""}</td></tr>`;
+    }).join("");
+    if (!t.members.length) return `<p class="hint">Personne dans l'équipe pour l'instant.</p>`;
+    return `<table class="tgrid"><thead><tr><th scope="col">Équipe</th>${head}<th scope="col">Total</th></tr></thead><tbody>${body}</tbody></table>`;
+  }
+
+  // --- Image (WhatsApp) et impression, communes au responsable et aux serveurs ---
+  async function teamImage(t, rows, title) {
+    try { await Promise.all(['700 26px "Bricolage Grotesque"', '600 14px "IBM Plex Sans"', '500 14px "IBM Plex Mono"'].map(f => document.fonts.load(f))); } catch {}
+    const P = 28, NAME = 170, COL = 124, TOT = 86, HEAD = 92, TH = 44, W = P * 2 + NAME + COL * 7 + TOT;
+    const rowH = t.members.map(mb => 26 + 20 * Math.max(1, ...t.days.map(ds => shiftLines(((rows || {})[mb.id] || {})[ds]).length + (((t.leave || {})[mb.id] || []).includes(ds) ? 1 : 0))));
+    const H = P + HEAD + TH + rowH.reduce((a, b) => a + b, 0) + 40 + P, scale = 2;
+    const cv = document.createElement("canvas"); cv.width = W * scale; cv.height = H * scale;
+    const c = cv.getContext("2d"); c.scale(scale, scale); c.textBaseline = "middle";
+    const text = (s, x, y, font, color, align = "left") => { c.font = font; c.fillStyle = color; c.textAlign = align; c.fillText(s, x, y); };
+    c.fillStyle = RC.bg; c.fillRect(0, 0, W, H);
+    text("PLANNING", P, P + 8, `600 12px ${RF.body}`, RC.muted);
+    text(title, P, P + 42, `700 26px ${RF.display}`, RC.ink);
+    let y = P + HEAD;
+    c.fillStyle = RC.band; c.fillRect(P, y, W - 2 * P, TH);
+    t.days.forEach((ds, i) => {
+      const x = P + NAME + COL * i + COL / 2;
+      text(fr(parse(ds), { weekday: "long" }).replace(/^./, s => s.toUpperCase()), x, y + 15, `600 13px ${RF.body}`, RC.ink, "center");
+      text(fr(parse(ds), { day: "numeric", month: "short" }).replace(".", ""), x, y + 31, `400 12px ${RF.body}`, RC.muted, "center");
+    });
+    text("Total", W - P - 8, y + TH / 2, `600 13px ${RF.body}`, RC.ink, "right");
+    y += TH;
+    t.members.forEach((mb, k) => {
+      const h = rowH[k], r = (rows || {})[mb.id] || {}, lv = (t.leave || {})[mb.id] || [];
+      let tot = 0;
+      text(mb.name, P + 8, y + h / 2, `600 14px ${RF.body}`, RC.ink);
+      t.days.forEach((ds, i) => {
+        const p = r[ds], x = P + NAME + COL * i + COL / 2, lines = shiftLines(p), cp = lv.includes(ds);
+        tot += planned(p) || 0;
+        const all = [...lines.map(l => [l, l === "Repos" ? RC.off : RC.ink, l === "Repos" ? `600 13px ${RF.body}` : `500 14px ${RF.mono}`]), ...(cp ? [["Congé", RC.cp, `600 13px ${RF.body}`]] : [])];
+        const y0 = y + h / 2 - (all.length - 1) * 10;
+        all.forEach(([s, col, f], j) => text(s, x, y0 + j * 20, f, col, "center"));
+        c.fillStyle = RC.line; c.fillRect(P + NAME + COL * i, y + 6, 1, h - 12);
+      });
+      text(tot ? dur(tot) : "", W - P - 8, y + h / 2, `600 14px ${RF.mono}`, RC.ink, "right");
+      y += h; c.fillStyle = RC.line; c.fillRect(P, y - 1, W - 2 * P, 1);
+    });
+    text(`Publié avec Pointeuse · ${fr(now(), { day: "numeric", month: "long", year: "numeric" })}`, P, y + 24, `400 12px ${RF.body}`, RC.muted);
+    return new Promise(res => cv.toBlob(res, "image/png"));
+  }
+  // Réutilise l'aperçu du relevé : Partager… (WhatsApp) ou Enregistrer l'image.
+  async function showTeamImage(t, rows, mon, opener) {
+    let blob = null; try { blob = await teamImage(t, rows, weekLabel(mon)); } catch {}
+    if (!blob) { toast("Impossible de créer l'image. Réessayez."); return; }
+    reportFile = new File([blob], `planning-semaine-${isoWeek(mon)}.png`, { type: "image/png" });
+    if (reportUrl) URL.revokeObjectURL(reportUrl);
+    reportUrl = URL.createObjectURL(blob); $("rImg").src = reportUrl;
+    $("rTitle").textContent = `Planning · semaine ${isoWeek(mon)}`;
+    const canShare = !!(navigator.canShare && navigator.canShare({ files: [reportFile] }));
+    $("rShare").hidden = !canShare; $("rHint").textContent = "";
+    reportOpener = opener; $("report").hidden = false; (canShare ? $("rShare") : $("rSave")).focus();
+  }
+  function printTeam(t, rows, mon) {
+    $("printArea").innerHTML = `<h1>Planning · ${esc(weekLabel(mon))}</h1>${teamGridHtml(t, rows, false)}<p>Publié avec Pointeuse · ${fr(now(), { day: "numeric", month: "long", year: "numeric" })}</p>`;
+    window.print();
+  }
+
+  // --- Onglet Équipe (responsable) ---
+  let tWeek = addDays(monday(now()), 7), tData = null, tDraft = null, tLoading = 0;
+  async function loadTeam() {
+    const key = ymd(tWeek), ticket = ++tLoading;
+    $("tGrid").innerHTML = `<p class="hint">Chargement…</p>`;
+    let r; try { r = await api("GET", "/api/team/" + key); } catch (e) { if (ticket === tLoading) $("tGrid").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+    if (ticket !== tLoading) return;
+    tData = r; tDraft = r.draft || (r.published ? JSON.parse(JSON.stringify(r.published)) : { rows: {} });
+    renderTeam();
+  }
+  function renderTeam() {
+    $("tTitle").textContent = `Semaine ${isoWeek(tWeek)}`;
+    $("tRange").textContent = weekLabel(tWeek).replace(/^Semaine \d+ · /, "").replace(/^./, s => s.toUpperCase());
+    if (!tData || tData.days[0] !== ymd(tWeek)) return;
+    $("tGrid").innerHTML = teamGridHtml(tData, tDraft.rows, true);
+    $("tGrid").querySelectorAll("button[data-u]").forEach(b => b.onclick = () => openCell(b.dataset.u, b.dataset.d, b));
+    const at = tData.publishedAt ? fr(new Date(tData.publishedAt), { day: "numeric", month: "long" }) + " à " + hm(new Date(tData.publishedAt)) : "";
+    const empty = !Object.keys(tDraft.rows || {}).length;
+    const same = tData.published && sameRows(tDraft, tData.published);
+    $("tStatus").textContent = !tData.published ? (empty ? "Pas encore commencé." : "Brouillon : l'équipe ne le voit pas encore.")
+      : same ? `Publié le ${at} : l'équipe le voit.` : `Modifié depuis la publication du ${at} : publiez pour envoyer les changements.`;
+    $("tStatus").className = "pub-note " + (tData.published && !same ? "warn" : same ? "ok" : "");
+    $("tPublish").disabled = empty || same;
+    $("tPublish").textContent = tData.published && !same ? "Publier les changements" : same ? "Publié" : "Publier pour l'équipe";
+  }
+  async function saveDraft() {
+    try { const r = await api("PUT", "/api/team/" + ymd(tWeek), tDraft); tDraft = r.draft; tData.draft = r.draft; }
+    catch (e) { toast(e.message); }
+    renderTeam();
+  }
+  $("tPrev").onclick = () => { tWeek = addDays(tWeek, -7); loadTeam(); };
+  $("tNext").onclick = () => { tWeek = addDays(tWeek, 7); loadTeam(); };
+  $("tPublish").onclick = async () => {
+    const btn = $("tPublish"); btn.disabled = true;
+    try { const r = await api("POST", `/api/team/${ymd(tWeek)}/publish`); tData.published = r.published; tData.publishedAt = r.publishedAt; toast(`Semaine ${isoWeek(tWeek)} publiée : l'équipe la voit maintenant.`); }
+    catch (e) { toast(e.message); }
+    renderTeam(); boot();
+  };
+  $("tCopy").onclick = async () => {
+    let prev; try { prev = await api("GET", "/api/team/" + ymd(addDays(tWeek, -7))); } catch (e) { toast(e.message); return; }
+    const src = (prev.draft || prev.published || {}).rows || {};
+    if (!Object.keys(src).length) { toast("La semaine précédente est vide."); return; }
+    const rows = {};
+    for (const [u, days] of Object.entries(src)) { rows[u] = {}; for (const [ds, p] of Object.entries(days)) rows[u][ymd(addDays(parse(ds), 7))] = { ...p }; }
+    tDraft = { rows }; await saveDraft(); toast("Semaine précédente copiée (brouillon).");
+  };
+  $("tImage").onclick = () => tData && showTeamImage(tData, tDraft.rows, tWeek, $("tImage"));
+  $("tPrint").onclick = () => tData && printTeam(tData, tDraft.rows, tWeek);
+
+  // Case de la grille : horaires, coupure, repos ; raccourcis vers les horaires déjà utilisés.
+  let tcCell = null, tcOpener = null;
+  function openCell(u, ds, opener) {
+    tcCell = { u, ds }; tcOpener = opener;
+    const p = ((tDraft.rows || {})[u] || {})[ds] || {}, mb = tData.members.find(m => m.id === u);
+    $("tcTitle").textContent = `${mb ? mb.name : ""} · ${fr(parse(ds), { weekday: "long", day: "numeric", month: "long" })}`;
+    setCell(p.off ? {} : p);
+    const onLeave = ((tData.leave || {})[u] || []).includes(ds);
+    $("tcWarn").hidden = !onLeave; if (onLeave) $("tcWarn").textContent = `${mb ? mb.name : "Cette personne"} a posé un congé ce jour-là.`;
+    const seen = new Set(), presets = [];
+    for (const src of [tDraft, tData.published]) for (const days of Object.values((src || {}).rows || {})) for (const q of Object.values(days)) {
+      if (q.off || !q.start) continue;
+      const k = shiftLines(q).join(" / "); if (!seen.has(k)) { seen.add(k); presets.push(q); }
+    }
+    $("tcPresets").innerHTML = presets.slice(0, 8).map((q, i) => `<button type="button" class="chip-btn" data-i="${i}">${esc(shiftLines(q).join(" / "))}</button>`).join("");
+    $("tcPresets").querySelectorAll("button").forEach(b => b.onclick = () => setCell(presets[+b.dataset.i]));
+    $("tcErr").hidden = true; $("tcSheet").hidden = false; $("tcStart").focus();
+  }
+  function setCell(p) {
+    $("tcStart").value = p.start || ""; $("tcEnd").value = p.end || "";
+    $("tcCut").checked = !!p.start2; $("tcStart2").value = p.start2 || ""; $("tcEnd2").value = p.end2 || "";
+    syncCut();
+  }
+  function syncCut() { $("tcCutRow").hidden = !$("tcCut").checked; $("tcEndLbl").textContent = $("tcCut").checked ? "Coupure" : "Fin"; }
+  $("tcCut").onchange = syncCut;
+  function putCell(p) {
+    const { u, ds } = tcCell, rows = tDraft.rows || (tDraft.rows = {});
+    rows[u] = rows[u] || {};
+    if (p) rows[u][ds] = p; else delete rows[u][ds];
+    closeCell(); saveDraft();
+  }
+  function closeCell() { $("tcSheet").hidden = true; if (tcOpener && document.body.contains(tcOpener)) tcOpener.focus(); }
+  $("tcForm").onsubmit = ev => {
+    ev.preventDefault();
+    const p = { start: $("tcStart").value, end: $("tcEnd").value };
+    const fail = m => { $("tcErr").textContent = m; $("tcErr").hidden = false; };
+    if (!p.start || !p.end) return fail("Choisissez le début et la fin, ou touchez « Repos ».");
+    if ($("tcCut").checked) {
+      p.start2 = $("tcStart2").value; p.end2 = $("tcEnd2").value;
+      if (!p.start2 || !p.end2) return fail("Choisissez la reprise et la fin, ou décochez « Coupure ».");
+      if (toMin(p.end) >= toMin(p.start) && toMin(p.start2) <= toMin(p.end)) return fail("La reprise doit être après le début de la coupure.");
+    }
+    putCell(p);
+  };
+  $("tcOff").onclick = () => putCell({ off: true });
+  $("tcClear").onclick = () => putCell(null);
+  $("tcClose").onclick = closeCell;
+  $("tcSheet").addEventListener("click", ev => { if (ev.target === $("tcSheet")) closeCell(); });
+
+  // Membres : quels comptes apparaissent dans la grille.
+  $("tMembers").onclick = () => {
+    if (!tData) return;
+    $("tmList").innerHTML = tData.accounts.map(a => `<label class="cp-day"><input type="checkbox" value="${esc(a.id)}" ${a.inTeam ? "checked" : ""}>
+      <span class="dn" style="text-transform:none">${esc(a.name)}</span><small>${esc(a.username)}</small></label>`).join("");
+    $("tmSheet").hidden = false;
+  };
+  const closeMembers = () => { $("tmSheet").hidden = true; $("tMembers").focus(); };
+  $("tmClose").onclick = $("tmCancel").onclick = closeMembers;
+  $("tmForm").onsubmit = async ev => {
+    ev.preventDefault();
+    const members = [...$("tmList").querySelectorAll("input:checked")].map(i => i.value);
+    try { await api("PUT", "/api/team-members", { members }); } catch (e) { toast(e.message); return; }
+    closeMembers(); toast("Équipe enregistrée"); loadTeam();
+  };
+  document.addEventListener("keydown", ev => {
+    if (ev.key !== "Escape") return;
+    if (!$("tcSheet").hidden) closeCell(); else if (!$("tmSheet").hidden) closeMembers();
+  });
+
+  // --- Lecture seule (Planning) : la semaine publiée pour toute l'équipe ---
+  let pTeam = null, pTeamTicket = 0;
+  async function loadPlanTeam() {
+    const key = ymd(pWeek), ticket = ++pTeamTicket;
+    if (!S.team.weeks[key]) { $("pTeamPanel").hidden = true; pTeam = null; return; }
+    if (pTeam && pTeam.days[0] === key) { $("pTeamPanel").hidden = false; return; }
+    let r; try { r = await api("GET", "/api/team/" + key); } catch { return; }
+    if (ticket !== pTeamTicket || !r.published) return;
+    pTeam = r; $("pTeamGrid").innerHTML = teamGridHtml(r, r.published.rows, false); $("pTeamPanel").hidden = false;
+  }
+  $("pTeamImage").onclick = () => pTeam && showTeamImage(pTeam, pTeam.published.rows, pWeek, $("pTeamImage"));
+  $("pTeamPrint").onclick = () => pTeam && printTeam(pTeam, pTeam.published.rows, pWeek);
+
+  // Bandeau « nouveau planning publié » (une fois par publication, pour les semaines en cours ou à venir).
+  const seenKey = () => "pointeuse-team-seen:" + me;
+  function renderTeamNotice() {
+    const thisMon = ymd(monday(now()));
+    const fresh = Object.entries(S.team.weeks).filter(([w, x]) => w >= thisMon && Object.keys(x.days).length).sort((a, b) => b[1].publishedAt.localeCompare(a[1].publishedAt))[0];
+    let seen = ""; try { seen = localStorage.getItem(seenKey()) || ""; } catch {}
+    const show = fresh && fresh[1].publishedAt > seen;
+    $("teamNotice").hidden = !show;
+    if (show) {
+      $("teamNoticeTxt").textContent = `Nouveau planning publié : semaine ${isoWeek(parse(fresh[0]))}.`;
+      $("teamNoticeGo").onclick = () => {
+        try { localStorage.setItem(seenKey(), fresh[1].publishedAt); } catch {}
+        $("teamNotice").hidden = true; pWeek = parse(fresh[0]); pDraft = null; pSchoolDraft = null; setTab("plan");
+      };
+    }
+  }
+
   // ---------- Réglages ----------
   function renderSet() {
     if (document.activeElement?.id !== "sWeek") $("sWeek").value = S.settings.weekly;
@@ -889,7 +1145,7 @@
   function render() {
     if (!$("badge").hidden) renderBadge();
     if ($("app").hidden) return;
-    if (tab === "dash") renderDash(); else if (tab === "hist") renderHist(); else if (tab === "plan") renderPlan(); else renderSet();
+    if (tab === "dash") renderDash(); else if (tab === "hist") renderHist(); else if (tab === "plan") renderPlan(); else if (tab === "team") renderTeam(); else renderSet();
   }
 
   tickBadge(); setInterval(() => { if (!$("badge").hidden) tickBadge(); }, 1000);
