@@ -27,7 +27,7 @@
     // Vide : la récupération par e-mail est désactivée.
     "MAIL_FROM": "",
     // Identifiant(s) du responsable qui fait le planning de l'équipe, séparés par des virgules (par exemple "pingugu").
-    "MANAGERS": ""
+    "MANAGERS": "noe_maurel"
   },
   "observability": { "enabled": true }
 }
