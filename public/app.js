@@ -919,43 +919,155 @@
     return `<table class="tgrid"><thead><tr><th scope="col">Équipe</th>${head}<th scope="col">Total</th></tr></thead><tbody>${body}</tbody></table>`;
   }
 
-  // --- Image (WhatsApp) et impression, communes au responsable et aux serveurs ---
+  // --- Frise de la semaine (lecture seule, image WhatsApp, impression) ---
+  // Une couleur par personne (dans l'ordre de l'équipe), une barre par service sur une échelle d'heures commune
+  // (10h → minuit, élargie si besoin), coupure en pointillés, congés hachurés, récapitulatif en bas.
+  const TL_COLORS = [["#d6453d"], ["#2e9c6a"], ["#2f6fd6"], ["#e5a823", "#3a2a00"], ["#8a55c9"], ["#1a9aa0"], ["#d1497e"], ["#6b7a2a"], ["#c2681c"], ["#4b5b7a"]];
+  const hh = s => { const [a, b] = s.split(":").map(Number); return a + b / 60; };
+  const hLabel = s => s.endsWith(":00") ? String(+s.slice(0, 2)) + "h" : s.replace(":", "h");
+  const segLabel = (a, b) => `${hLabel(a).replace(/h$/, "")}–${b === "00:00" ? "24h" : hLabel(b)}`;
+  function timeline(t, rows) {
+    const people = t.members.map((m, i) => ({ ...m, c: TL_COLORS[i % TL_COLORS.length][0], on: TL_COLORS[i % TL_COLORS.length][1] || "#fff", total: 0, days: 0 }));
+    let lo = 10, hi = 24;
+    const days = t.days.map(ds => {
+      const items = [];
+      for (const p of people) {
+        const q = ((rows || {})[p.id] || {})[ds], leave = ((t.leave || {})[p.id] || []).includes(ds);
+        if (q && !q.off && q.start && q.end) {
+          const segs = [[q.start, q.end], ...(q.start2 && q.end2 ? [[q.start2, q.end2]] : [])].map(([a, b]) => {
+            const x = hh(a), y = hh(b) <= x ? hh(b) + 24 : hh(b); lo = Math.min(lo, Math.floor(x)); hi = Math.max(hi, Math.ceil(y));
+            return { x, y, label: segLabel(a, b) };
+          });
+          const min = planned(q) || 0; p.total += min; p.days++;
+          items.push({ p, segs, min, leave });
+        } else if (leave) items.push({ p, leave: true });
+      }
+      return { ds, items };
+    });
+    return { people, days, lo, hi };
+  }
+  function teamTimelineHtml(t, rows) {
+    if (!t.members.length) return `<p class="hint">Personne dans l'équipe pour l'instant.</p>`;
+    const tl = timeline(t, rows), span = tl.hi - tl.lo, at = x => ((x - tl.lo) / span) * 100;
+    const marks = []; for (let x = tl.lo; x <= tl.hi; x += 2) marks.push(x);
+    const axis = marks.map((x, i) => `<span class="${i % 2 ? "odd" : ""}" style="left:${at(x)}%">${x % 24}h</span>`).join("");
+    const days = tl.days.map(d => {
+      const title = `<h3>${fr(parse(d.ds), { weekday: "long" })}</h3><span class="tl-date">${fr(parse(d.ds), { day: "numeric", month: "short" })}</span>`;
+      if (!d.items.length) return `<section class="tl-day tl-empty"><div class="tl-dh">${title}<span class="tl-none">Personne au planning</span></div></section>`;
+      const working = d.items.filter(it => it.segs).length;
+      const rowsHtml = d.items.map(it => {
+        const st = `--c:${it.p.c};--on:${it.p.on}`;
+        const inner = it.segs
+          ? it.segs.slice(1).map((s, k) => `<i class="tl-gap" style="left:${at(it.segs[k].y)}%;width:${at(s.x) - at(it.segs[k].y)}%"></i>`).join("")
+            + it.segs.map(s => `<b class="tl-bar" data-l="${s.label}" style="left:${at(s.x)}%;width:${at(s.y) - at(s.x)}%">${s.label.replace(/h$/, '<span class="tl-h">h</span>')}</b>`).join("")
+          : `<b class="tl-leave">Congé</b>`;
+        return `<div class="tl-row" style="${st}"><span class="tl-n"><i></i>${esc(it.p.name)}</span><div class="tl-track" style="--cols:${span}">${inner}</div><span class="tl-t">${it.segs ? dur(it.min).replace(" h ", "h").replace("h00", "h") : ""}</span></div>`;
+      }).join("");
+      return `<section class="tl-day"><div class="tl-dh">${title}<span class="tl-count">${working} en service</span></div>
+        <div class="tl-axis"><span></span><div class="tl-scale">${axis}</div><span></span></div>${rowsHtml}</section>`;
+    }).join("");
+    const legend = tl.people.map(p => `<span class="tl-who" style="--c:${p.c}"><i></i>${esc(p.name)} <b>${dur(p.total).replace(" h ", "h").replace("h00", "h")}</b></span>`).join("");
+    const head = t.days.map(ds => `<th>${fr(parse(ds), { weekday: "short" }).replace(".", "")}</th>`).join("");
+    const recap = tl.people.map(p => `<tr><td><span class="tl-who" style="--c:${p.c}"><i></i>${esc(p.name)}</span></td>${tl.days.map(d => {
+      const it = d.items.find(x => x.p.id === p.id);
+      return `<td>${!it ? "" : it.segs ? dur(it.min).replace(" h ", "h").replace("h00", "h") : '<span class="tl-cp">Congé</span>'}</td>`;
+    }).join("")}<td class="tl-tot">${dur(p.total).replace(" h ", "h").replace("h00", "h")}</td><td>${p.days}</td></tr>`).join("");
+    return `<div class="tl"><div class="tl-legend">${legend}</div><div class="tl-days">${days}</div>
+      <div class="tl-recap"><table><thead><tr><th>Récapitulatif</th>${head}<th>Total</th><th>Jours</th></tr></thead><tbody>${recap}</tbody></table></div></div>`;
+  }
+
+  // Barre trop étroite pour son horaire : texte plus petit, sinon écrit juste à droite de la barre.
+  function fitBars(root) {
+    root.querySelectorAll(".tl-bar").forEach(b => {
+      b.classList.remove("tight", "out");
+      if (b.scrollWidth > b.clientWidth + 1) b.classList.add("tight");
+      if (b.scrollWidth > b.clientWidth + 1) b.classList.add("out");
+    });
+  }
+  let fitTimer; window.addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => fitBars($("pTeamGrid")), 150); });
+
+  // Même frise dessinée en image (une colonne, lisible sur téléphone une fois envoyée sur WhatsApp).
   async function teamImage(t, rows, title) {
-    try { await Promise.all(['700 26px "Bricolage Grotesque"', '600 14px "IBM Plex Sans"', '500 14px "IBM Plex Mono"'].map(f => document.fonts.load(f))); } catch {}
-    const P = 28, NAME = 170, COL = 124, TOT = 86, HEAD = 92, TH = 44, W = P * 2 + NAME + COL * 7 + TOT;
-    const rowH = t.members.map(mb => 26 + 20 * Math.max(1, ...t.days.map(ds => shiftLines(((rows || {})[mb.id] || {})[ds]).length + (((t.leave || {})[mb.id] || []).includes(ds) ? 1 : 0))));
-    const H = P + HEAD + TH + rowH.reduce((a, b) => a + b, 0) + 40 + P, scale = 2;
+    try { await Promise.all(['700 26px "Bricolage Grotesque"', '600 14px "IBM Plex Sans"', '600 13px "IBM Plex Mono"'].map(f => document.fonts.load(f))); } catch {}
+    const tl = timeline(t, rows), span = tl.hi - tl.lo;
+    const W = 860, P = 28, NAME = 110, TOT = 56, X0 = P + 14 + NAME, X1 = W - P - 14 - TOT, RH = 32, scale = 2;
+    const at = x => X0 + ((x - tl.lo) / span) * (X1 - X0);
+    const dayH = d => d.items.length ? 34 + 18 + d.items.length * RH + 10 : 40;
+    const recapH = 36 + tl.people.length * 28 + 12;
+    const H = P + 64 + 40 + tl.days.reduce((s, d) => s + dayH(d) + 10, 0) + recapH + 34 + P;
     const cv = document.createElement("canvas"); cv.width = W * scale; cv.height = H * scale;
     const c = cv.getContext("2d"); c.scale(scale, scale); c.textBaseline = "middle";
     const text = (s, x, y, font, color, align = "left") => { c.font = font; c.fillStyle = color; c.textAlign = align; c.fillText(s, x, y); };
-    c.fillStyle = RC.bg; c.fillRect(0, 0, W, H);
-    text("PLANNING", P, P + 8, `600 12px ${RF.body}`, RC.muted);
-    text(title, P, P + 42, `700 26px ${RF.display}`, RC.ink);
-    let y = P + HEAD;
-    c.fillStyle = RC.band; c.fillRect(P, y, W - 2 * P, TH);
-    t.days.forEach((ds, i) => {
-      const x = P + NAME + COL * i + COL / 2;
-      text(fr(parse(ds), { weekday: "long" }).replace(/^./, s => s.toUpperCase()), x, y + 15, `600 13px ${RF.body}`, RC.ink, "center");
-      text(fr(parse(ds), { day: "numeric", month: "short" }).replace(".", ""), x, y + 31, `400 12px ${RF.body}`, RC.muted, "center");
-    });
-    text("Total", W - P - 8, y + TH / 2, `600 13px ${RF.body}`, RC.ink, "right");
-    y += TH;
-    t.members.forEach((mb, k) => {
-      const h = rowH[k], r = (rows || {})[mb.id] || {}, lv = (t.leave || {})[mb.id] || [];
-      let tot = 0;
-      text(mb.name, P + 8, y + h / 2, `600 14px ${RF.body}`, RC.ink);
-      t.days.forEach((ds, i) => {
-        const p = r[ds], x = P + NAME + COL * i + COL / 2, lines = shiftLines(p), cp = lv.includes(ds);
-        tot += planned(p) || 0;
-        const all = [...lines.map(l => [l, l === "Repos" ? RC.off : RC.ink, l === "Repos" ? `600 13px ${RF.body}` : `500 14px ${RF.mono}`]), ...(cp ? [["Congé", RC.cp, `600 13px ${RF.body}`]] : [])];
-        const y0 = y + h / 2 - (all.length - 1) * 10;
-        all.forEach(([s, col, f], j) => text(s, x, y0 + j * 20, f, col, "center"));
-        c.fillStyle = RC.line; c.fillRect(P + NAME + COL * i, y + 6, 1, h - 12);
+    const rrect = (x, y, w, h, r, fill, stroke) => { c.beginPath(); c.roundRect(x, y, w, h, r); if (fill) { c.fillStyle = fill; c.fill(); } if (stroke) { c.strokeStyle = stroke; c.lineWidth = 1; c.stroke(); } };
+    const hfmt = m => dur(m).replace(" h ", "h").replace("h00", "h");
+    c.fillStyle = "#f4f5f8"; c.fillRect(0, 0, W, H);
+    text("PLANNING DE SALLE", P, P + 8, `600 12px ${RF.body}`, RC.muted);
+    text(title, P, P + 40, `700 24px ${RF.display}`, RC.ink);
+    // Légende : couleur, nom, total de la semaine
+    let x = P, y = P + 82;
+    for (const p of tl.people) {
+      c.font = `600 13px ${RF.body}`; const wName = c.measureText(p.name).width; c.font = `600 12px ${RF.mono}`; const wT = c.measureText(hfmt(p.total)).width;
+      const w = 30 + wName + 8 + wT + 12;
+      if (x + w > W - P) { x = P; y += 30; }
+      rrect(x, y - 12, w, 24, 12, "#fff", RC.line);
+      c.beginPath(); c.arc(x + 14, y, 6, 0, 7); c.fillStyle = p.c; c.fill();
+      text(p.name, x + 26, y, `600 13px ${RF.body}`, RC.ink); text(hfmt(p.total), x + 26 + wName + 8, y, `600 12px ${RF.mono}`, RC.muted);
+      x += w + 6;
+    }
+    y += 26;
+    for (const d of tl.days) {
+      const h = dayH(d), day = fr(parse(d.ds), { weekday: "long" }).replace(/^./, s => s.toUpperCase()), date = fr(parse(d.ds), { day: "numeric", month: "short" });
+      rrect(P, y, W - 2 * P, h, 12, d.items.length ? "#fff" : "#eceef2", RC.line);
+      text(day, P + 14, y + 20, `700 16px ${RF.display}`, d.items.length ? RC.ink : RC.muted);
+      c.font = `700 16px ${RF.display}`; const dw = c.measureText(day).width;
+      text(date, P + 14 + dw + 10, y + 20, `400 13px ${RF.body}`, RC.muted);
+      if (!d.items.length) { c.font = `400 13px ${RF.body}`; text("Personne au planning", P + 14 + dw + 10 + c.measureText(date).width + 14, y + 20, `600 13px ${RF.body}`, RC.muted); y += h + 10; continue; }
+      text(`${d.items.filter(i => i.segs).length} en service`, W - P - 14, y + 20, `400 12.5px ${RF.body}`, RC.muted, "right");
+      for (let k = tl.lo; k <= tl.hi; k += 2) text(`${k % 24}h`, at(k), y + 44, `500 11px ${RF.mono}`, RC.muted, k === tl.lo ? "left" : k === tl.hi ? "right" : "center");
+      let ry = y + 52;
+      for (const it of d.items) {
+        const mid = ry + RH / 2;
+        for (let k = tl.lo; k <= tl.hi; k++) { c.fillStyle = "#eef1f6"; c.fillRect(at(k), ry + 3, 1, RH - 6); }
+        c.beginPath(); c.arc(P + 20, mid, 4.5, 0, 7); c.fillStyle = it.p.c; c.fill();
+        text(it.p.name, P + 30, mid, `600 13px ${RF.body}`, RC.ink);
+        if (it.segs) {
+          it.segs.slice(1).forEach((s, k) => { c.save(); c.setLineDash([2, 3]); c.strokeStyle = it.p.c; c.lineWidth = 2; c.beginPath(); c.moveTo(at(it.segs[k].y), mid); c.lineTo(at(s.x), mid); c.stroke(); c.restore(); });
+          for (const s of it.segs) {
+            const bx = at(s.x), bw = at(s.y) - bx;
+            rrect(bx, ry + 5, bw, RH - 10, 6, it.p.c);
+            c.font = `600 12px ${RF.mono}`; const fits = c.measureText(s.label).width + 12 <= bw;
+            text(s.label, fits ? bx + 7 : bx + bw + 6, mid, c.font, fits ? it.p.on : RC.ink);
+          }
+          text(hfmt(it.min), W - P - 14, mid, `600 13px ${RF.mono}`, RC.ink, "right");
+        } else {
+          rrect(X0, ry + 5, X1 - X0, RH - 10, 6, "#dff3f4");
+          text("Congé", X0 + 8, mid, `600 12px ${RF.body}`, RC.cp);
+        }
+        ry += RH;
+      }
+      y += h + 10;
+    }
+    // Récapitulatif
+    rrect(P, y, W - 2 * P, recapH, 12, "#fff", RC.line);
+    const cols = t.days.length + 2, cw = (W - 2 * P - 28 - 130) / cols;
+    text("Récapitulatif", P + 14, y + 20, `700 15px ${RF.display}`, RC.ink);
+    t.days.forEach((ds, i) => text(fr(parse(ds), { weekday: "short" }).replace(".", ""), P + 14 + 130 + cw * i + cw / 2, y + 20, `600 11.5px ${RF.body}`, RC.muted, "center"));
+    text("Total", P + 14 + 130 + cw * 7 + cw / 2, y + 20, `600 11.5px ${RF.body}`, RC.muted, "center");
+    text("Jours", P + 14 + 130 + cw * 8 + cw / 2, y + 20, `600 11.5px ${RF.body}`, RC.muted, "center");
+    let ty = y + 50;
+    for (const p of tl.people) {
+      c.beginPath(); c.arc(P + 20, ty, 5, 0, 7); c.fillStyle = p.c; c.fill();
+      text(p.name, P + 32, ty, `600 13px ${RF.body}`, RC.ink);
+      tl.days.forEach((d, i) => {
+        const it = d.items.find(q => q.p.id === p.id); if (!it) return;
+        text(it.segs ? hfmt(it.min) : "Congé", P + 14 + 130 + cw * i + cw / 2, ty, it.segs ? `500 12.5px ${RF.mono}` : `600 12px ${RF.body}`, it.segs ? RC.ink : RC.cp, "center");
       });
-      text(tot ? dur(tot) : "", W - P - 8, y + h / 2, `600 14px ${RF.mono}`, RC.ink, "right");
-      y += h; c.fillStyle = RC.line; c.fillRect(P, y - 1, W - 2 * P, 1);
-    });
-    text(`Publié avec Pointeuse · ${fr(now(), { day: "numeric", month: "long", year: "numeric" })}`, P, y + 24, `400 12px ${RF.body}`, RC.muted);
+      text(hfmt(p.total), P + 14 + 130 + cw * 7 + cw / 2, ty, `600 12.5px ${RF.mono}`, RC.ink, "center");
+      text(String(p.days), P + 14 + 130 + cw * 8 + cw / 2, ty, `500 12.5px ${RF.mono}`, RC.ink, "center");
+      ty += 28;
+    }
+    y += recapH + 20;
+    text(`Publié avec Pointeuse · ${fr(now(), { day: "numeric", month: "long", year: "numeric" })} · pointillés = coupure`, P, y, `400 12px ${RF.body}`, RC.muted);
     return new Promise(res => cv.toBlob(res, "image/png"));
   }
   // Réutilise l'aperçu du relevé : Partager… (WhatsApp) ou Enregistrer l'image.
@@ -971,7 +1083,7 @@
     reportOpener = opener; $("report").hidden = false; (canShare ? $("rShare") : $("rSave")).focus();
   }
   function printTeam(t, rows, mon) {
-    $("printArea").innerHTML = `<h1>Planning · ${esc(weekLabel(mon))}</h1>${teamGridHtml(t, rows, false)}<p>Publié avec Pointeuse · ${fr(now(), { day: "numeric", month: "long", year: "numeric" })}</p>`;
+    $("printArea").innerHTML = `<div class="tl-k">Planning de salle</div><h1>${esc(weekLabel(mon))}</h1>${teamTimelineHtml(t, rows)}<p>Publié avec Pointeuse · ${fr(now(), { day: "numeric", month: "long", year: "numeric" })} · pointillés = coupure</p>`;
     window.print();
   }
 
@@ -1101,7 +1213,7 @@
     if (pTeam && pTeam.days[0] === key) { $("pTeamPanel").hidden = false; return; }
     let r; try { r = await api("GET", "/api/team/" + key); } catch { return; }
     if (ticket !== pTeamTicket || !r.published) return;
-    pTeam = r; $("pTeamGrid").innerHTML = teamGridHtml(r, r.published.rows, false); $("pTeamPanel").hidden = false;
+    pTeam = r; $("pTeamGrid").innerHTML = teamTimelineHtml(r, r.published.rows); $("pTeamPanel").hidden = false; fitBars($("pTeamGrid"));
   }
   $("pTeamImage").onclick = () => pTeam && showTeamImage(pTeam, pTeam.published.rows, pWeek, $("pTeamImage"));
   $("pTeamPrint").onclick = () => pTeam && printTeam(pTeam, pTeam.published.rows, pWeek);
