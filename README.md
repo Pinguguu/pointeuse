@@ -1,6 +1,6 @@
 # Pointeuse
 
-Suivi des heures travaillées pour une équipe en restauration : pointage de l'arrivée et du départ au quart d'heure, jours off, tableau de bord du mois et de la semaine, historique modifiable, planning de la semaine, export CSV. La pause est comprise dans les horaires : temps travaillé = départ − arrivée.
+Suivi des heures travaillées pour une équipe en restauration : pointage de l'arrivée et du départ toutes les 10 minutes, jours off, tableau de bord du mois et de la semaine, historique modifiable, planning de la semaine, export CSV. La pause est comprise dans les horaires : temps travaillé = départ − arrivée.
 
 Chaque personne a son compte (identifiant et mot de passe) et ne voit que ses propres heures. Elles sont enregistrées en ligne et se retrouvent sur tous les appareils. Si le réseau manque, la saisie reste sur le téléphone et part dès que la connexion revient.
 
