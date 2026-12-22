@@ -15,10 +15,10 @@
   const fr = (d, o) => d.toLocaleDateString("fr-FR", o);
   const dayName = d => fr(d, { weekday: "short", day: "numeric", month: "short" }).replace(/\./g, "");
 
-  // ---------- Choix d'une heure : une liste pour l'heure, une pour les minutes (toutes les 10 min) ----------
+  // ---------- Choix d'une heure : une liste pour l'heure, une pour les minutes (toutes les 5 min) ----------
   // <time-pick id="…" value="HH:MM"> se lit et s'écrit comme un champ : .value ("" si vide), .disabled,
   // et l'évènement « change » des deux listes remonte jusqu'à lui. L'heure peut rester vide (« — »).
-  const STEPS = ["00", "10", "20", "30", "40", "50"];
+  const STEPS = Array.from({ length: 12 }, (_, i) => pad(i * 5));
   class TimePick extends HTMLElement {
     connectedCallback() {
       if (this._h) return;
@@ -337,8 +337,8 @@
   // ---------- Toast ----------
   let tt; function toast(msg) { const t = document.getElementById("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(tt); tt = setTimeout(() => t.classList.remove("show"), 2600); }
 
-  // ---------- Créneaux de 10 minutes ----------
-  const roundQ = t => { const m = Math.round(toMin(t) / 10) * 10 % 1440; return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; };
+  // ---------- Créneaux de 5 minutes ----------
+  const roundQ = t => { const m = Math.round(toMin(t) / 5) * 5 % 1440; return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; };
   const slotSelect = (id, value, extra = "") => `<time-pick id="${id}" value="${value}" ${extra}></time-pick>`;
   // Heure d'arrivée habituelle : la plus récente saisie, sinon 09:00.
   function lastArrival() {
