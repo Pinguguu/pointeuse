@@ -893,30 +893,12 @@
   const weekLabel = mon => `Semaine ${isoWeek(mon)} · du ${fr(mon, { day: "numeric", month: "long" })} au ${fr(addDays(mon, 6), { day: "numeric", month: "long" })}`;
   const sameRows = (a, b) => JSON.stringify((a || {}).rows || {}) === JSON.stringify((b || {}).rows || {});
 
-  function teamGridHtml(t, rows, editable) {
-    const head = t.days.map(ds => `<th scope="col">${fr(parse(ds), { weekday: "short" }).replace(".", "")}<span>${parse(ds).getDate()}</span></th>`).join("");
-    const body = t.members.map(mb => {
-      const r = (rows || {})[mb.id] || {}, lv = (t.leave || {})[mb.id] || [];
-      let tot = 0;
-      const cells = t.days.map(ds => {
-        const p = r[ds], cp = lv.includes(ds); tot += planned(p) || 0;
-        const lines = shiftLines(p).map(esc);
-        if (cp) lines.push(`<em>Congé</em>`);
-        const cls = cp && !p ? "cp" : p && p.off ? "off" : p ? "on" : "";
-        const day = fr(parse(ds), { weekday: "long", day: "numeric" });
-        return editable
-          ? `<td class="${cls}"><button type="button" data-u="${esc(mb.id)}" data-d="${ds}" aria-label="${esc(mb.name)}, ${day} : ${lines.length ? shiftLines(p).join(", ") || "congé" : "vide"}">${lines.join("<br>") || "<span class=\"add\">+</span>"}</button></td>`
-          : `<td class="${cls}">${lines.join("<br>")}</td>`;
-      }).join("");
-      return `<tr class="${mb.id === t.me ? "me" : ""}"><th scope="row">${esc(mb.name)}</th>${cells}<td class="tot num">${tot ? dur(tot) : ""}</td></tr>`;
-    }).join("");
-    if (!t.members.length) return `<p class="hint">Personne dans l'équipe pour l'instant.</p>`;
-    return `<table class="tgrid"><thead><tr><th scope="col">Équipe</th>${head}<th scope="col">Total</th></tr></thead><tbody>${body}</tbody></table>`;
-  }
-
   // --- Frise de la semaine (lecture seule, image WhatsApp, impression) ---
   // Une couleur par personne (dans l'ordre de l'équipe), une barre par service sur une échelle d'heures commune
   // (10h → minuit, élargie si besoin), coupure en pointillés, congés hachurés, récapitulatif en bas.
+  // Nom complet, et version courte pour téléphone : « Frederick Petit » → « Frederick P. ».
+  const nameHtml = n => { const w = String(n).trim().split(/\s+/); const short = w.length > 1 ? `${w[0]} ${w[w.length - 1][0].toUpperCase()}.` : w[0];
+    return short === n ? esc(n) : `<span class="nm-l">${esc(n)}</span><span class="nm-s">${esc(short)}</span>`; };
   const TL_COLORS = [["#d6453d"], ["#2e9c6a"], ["#2f6fd6"], ["#e5a823", "#3a2a00"], ["#8a55c9"], ["#1a9aa0"], ["#d1497e"], ["#6b7a2a"], ["#c2681c"], ["#4b5b7a"]];
   const hh = s => { const [a, b] = s.split(":").map(Number); return a + b / 60; };
   const hLabel = s => s.endsWith(":00") ? String(+s.slice(0, 2)) + "h" : s.replace(":", "h");
@@ -956,7 +938,7 @@
           ? it.segs.slice(1).map((s, k) => `<i class="tl-gap" style="left:${at(it.segs[k].y)}%;width:${at(s.x) - at(it.segs[k].y)}%"></i>`).join("")
             + it.segs.map(s => `<b class="tl-bar" data-l="${s.label}" style="left:${at(s.x)}%;width:${at(s.y) - at(s.x)}%">${s.label.replace(/h$/, '<span class="tl-h">h</span>')}</b>`).join("")
           : `<b class="tl-leave">Congé</b>`;
-        return `<div class="tl-row" style="${st}"><span class="tl-n"><i></i>${esc(it.p.name)}</span><div class="tl-track" style="--cols:${span}">${inner}</div><span class="tl-t">${it.segs ? dur(it.min).replace(" h ", "h").replace("h00", "h") : ""}</span></div>`;
+        return `<div class="tl-row" style="${st}"><span class="tl-n"><i></i>${nameHtml(it.p.name)}</span><div class="tl-track" style="--cols:${span}">${inner}</div><span class="tl-t">${it.segs ? dur(it.min).replace(" h ", "h").replace("h00", "h") : ""}</span></div>`;
       }).join("");
       return `<section class="tl-day"><div class="tl-dh">${title}<span class="tl-count">${working} en service</span></div>
         <div class="tl-axis"><span></span><div class="tl-scale">${axis}</div><span></span></div>${rowsHtml}</section>`;
@@ -964,7 +946,7 @@
     const legend = tl.people.map(p => `<span class="tl-who" style="--c:${p.c}"><i></i>${esc(p.name)} <b>${dur(p.total).replace(" h ", "h").replace("h00", "h")}</b></span>`).join("");
     // Sur téléphone, le récap se resserre : jours en une lettre, « C » pour congé, « Tot. » et « J ».
     const head = t.days.map(ds => { const w = fr(parse(ds), { weekday: "short" }).replace(".", ""); return `<th><span class="lg">${w}</span><span class="sm">${w[0].toUpperCase()}</span></th>`; }).join("");
-    const recap = tl.people.map(p => `<tr><td><span class="tl-who" style="--c:${p.c}"><i></i>${esc(p.name)}</span></td>${tl.days.map(d => {
+    const recap = tl.people.map(p => `<tr><td><span class="tl-who" style="--c:${p.c}"><i></i>${nameHtml(p.name)}</span></td>${tl.days.map(d => {
       const it = d.items.find(x => x.p.id === p.id);
       return `<td>${!it ? "" : it.segs ? dur(it.min).replace(" h ", "h").replace("h00", "h").replace(/h$/, '<span class="tl-h">h</span>') : '<span class="tl-cp"><span class="lg">Congé</span><span class="sm">C</span></span>'}</td>`;
     }).join("")}<td class="tl-tot">${dur(p.total).replace(" h ", "h").replace("h00", "h")}</td><td>${p.days}</td></tr>`).join("");
@@ -972,6 +954,37 @@
     const foot = title ? `<p class="tl-foot">Publié avec Pointeuse · pointillés = coupure<span class="tl-cnote"> · C = congé</span></p>` : "";
     return `<div class="tl">${top}<div class="tl-legend">${legend}</div><div class="tl-days">${days}</div>
       <div class="tl-recap"><h3 class="tl-rh">Récapitulatif</h3><table><thead><tr><th></th>${head}<th><span class="lg">Total</span><span class="sm">Tot.</span></th><th><span class="lg">Jours</span><span class="sm">J</span></th></tr></thead><tbody>${recap}</tbody></table></div>${foot}</div>`;
+  }
+
+  // Onglet Équipe : la même frise, en version modifiable. Chaque jour liste tout le monde ; une ligne
+  // se touche pour choisir les horaires (vide : « + », repos et congé écrits dans la ligne).
+  function teamEditHtml(t, rows) {
+    if (!t.members.length) return `<p class="hint">Personne dans l'équipe pour l'instant : touchez « Membres ».</p>`;
+    const tl = timeline(t, rows), span = tl.hi - tl.lo, at = x => ((x - tl.lo) / span) * 100;
+    const marks = []; for (let x = tl.lo; x <= tl.hi; x += 2) marks.push(x);
+    const axis = marks.map((x, i) => `<span class="${i % 2 ? "odd" : ""}" style="left:${at(x)}%">${x % 24}h</span>`).join("");
+    const hfmt = m => dur(m).replace(" h ", "h").replace("h00", "h");
+    const days = tl.days.map(d => {
+      const working = d.items.filter(it => it.segs).length;
+      const rowsHtml = tl.people.map(p => {
+        const q = ((rows || {})[p.id] || {})[d.ds], it = d.items.find(x => x.p.id === p.id), leave = ((t.leave || {})[p.id] || []).includes(d.ds);
+        let inner = "", what = "vide";
+        if (it && it.segs) {
+          inner = it.segs.slice(1).map((s2, k) => `<i class="tl-gap" style="left:${at(it.segs[k].y)}%;width:${at(s2.x) - at(it.segs[k].y)}%"></i>`).join("")
+            + it.segs.map(s2 => `<b class="tl-bar" data-l="${s2.label}" style="left:${at(s2.x)}%;width:${at(s2.y) - at(s2.x)}%">${s2.label.replace(/h$/, '<span class="tl-h">h</span>')}</b>`).join("");
+          what = it.segs.map(s2 => s2.label).join(" et ");
+        } else if (q && q.off) { inner = `<b class="tl-rest">Repos</b>`; what = "repos"; }
+        if (leave) { inner = (inner || "") + `<b class="tl-leave ${it && it.segs ? "under" : ""}">Congé</b>`; what += ", congé posé"; }
+        if (!inner) inner = `<span class="tl-add">+</span>`;
+        const day = fr(parse(d.ds), { weekday: "long", day: "numeric" });
+        return `<button type="button" class="tl-row tl-edit" style="--c:${p.c};--on:${p.on}" data-u="${esc(p.id)}" data-d="${d.ds}" aria-label="${esc(p.name)}, ${day} : ${what}">
+          <span class="tl-n"><i></i>${nameHtml(p.name)}</span><span class="tl-track" style="--cols:${span}">${inner}</span><span class="tl-t">${it && it.segs ? hfmt(it.min) : ""}</span></button>`;
+      }).join("");
+      return `<section class="tl-day"><div class="tl-dh"><h3>${fr(parse(d.ds), { weekday: "long" })}</h3><span class="tl-date">${fr(parse(d.ds), { day: "numeric", month: "short" })}</span><span class="tl-count">${working} en service</span></div>
+        <div class="tl-axis"><span></span><div class="tl-scale">${axis}</div><span></span></div>${rowsHtml}</section>`;
+    }).join("");
+    const legend = tl.people.map(p => `<span class="tl-who" style="--c:${p.c}"><i></i>${esc(p.name)} <b>${hfmt(p.total)}</b></span>`).join("");
+    return `<div class="tl tl-editor"><div class="tl-legend">${legend}</div><div class="tl-days">${days}</div></div>`;
   }
 
   // Barre trop étroite pour son horaire : texte plus petit, sinon écrit juste à droite de la barre.
@@ -982,7 +995,7 @@
       if (b.scrollWidth > b.clientWidth + 1) b.classList.add("out");
     });
   }
-  let fitTimer; window.addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => fitBars($("pTeamGrid")), 150); });
+  let fitTimer; window.addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { fitBars($("pTeamGrid")); fitBars($("tGrid")); }, 150); });
 
   // Même frise dessinée en image (une colonne, lisible sur téléphone une fois envoyée sur WhatsApp).
   async function teamImage(t, rows, title) {
@@ -1099,7 +1112,7 @@
     $("tTitle").textContent = `Semaine ${isoWeek(tWeek)}`;
     $("tRange").textContent = weekLabel(tWeek).replace(/^Semaine \d+ · /, "").replace(/^./, s => s.toUpperCase());
     if (!tData || tData.days[0] !== ymd(tWeek)) return;
-    $("tGrid").innerHTML = teamGridHtml(tData, tDraft.rows, true);
+    $("tGrid").innerHTML = teamEditHtml(tData, tDraft.rows); fitBars($("tGrid"));
     $("tGrid").querySelectorAll("button[data-u]").forEach(b => b.onclick = () => openCell(b.dataset.u, b.dataset.d, b));
     const at = tData.publishedAt ? fr(new Date(tData.publishedAt), { day: "numeric", month: "long" }) + " à " + hm(new Date(tData.publishedAt)) : "";
     const empty = !Object.keys(tDraft.rows || {}).length;

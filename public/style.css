@@ -276,24 +276,23 @@ time-pick > select.tsel:disabled { opacity: .45; }
 .pub-note { margin: 0; font-size: 14px; color: var(--muted); background: var(--paper); border-radius: 10px; padding: 8px 12px; }
 .pub-note.ok { color: var(--in); background: var(--in-soft); }
 .pub-note.warn { color: var(--off); background: var(--off-soft); }
-.tgrid-wrap { overflow-x: auto; overscroll-behavior-x: contain; border: 1px solid var(--line); border-radius: 10px; }
-.tgrid { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 12.5px; }
-.tgrid th, .tgrid td { border-bottom: 1px solid var(--line); padding: 0; text-align: center; vertical-align: middle; }
-.tgrid thead th { background: var(--paper); font-weight: 600; padding: 8px 4px; text-transform: capitalize; }
-.tgrid thead th span { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
-.tgrid tbody th { position: sticky; left: 0; z-index: 1; background: var(--card); text-align: left; padding: 8px 10px; font-weight: 600; min-width: 96px; max-width: 130px; overflow-wrap: anywhere; border-right: 1px solid var(--line); }
-.tgrid thead th:first-child { position: sticky; left: 0; z-index: 2; text-align: left; padding-left: 10px; border-right: 1px solid var(--line); }
-.tgrid tbody tr:last-child > * { border-bottom: 0; }
-.tgrid td { font-family: var(--mono); font-variant-numeric: tabular-nums; line-height: 1.35; padding: 6px 3px; min-width: 84px; white-space: nowrap; }
-.tgrid td button { width: 100%; min-height: 48px; border: 1px dashed transparent; border-radius: 8px; background: none; font: inherit; color: inherit; line-height: 1.35; padding: 4px 2px; }
-.tgrid td button:hover { border-color: var(--accent); }
-.tgrid td .add { color: var(--line); font-size: 18px; }
-.tgrid td.on { color: var(--ink); }
-.tgrid td.off { color: var(--off); font-family: var(--body); font-weight: 600; }
-.tgrid td em { font-style: normal; font-family: var(--body); font-weight: 600; color: var(--cp); }
-.tgrid td.cp { background: var(--cp-soft); }
-.tgrid td.tot { font-weight: 600; white-space: nowrap; padding: 6px 10px; }
-.tgrid tr.me > * { background: var(--accent-soft); }
+/* Éditeur (onglet Équipe) : frise modifiable, deux colonnes de jours sur grand écran */
+@media (min-width: 900px) { .tl-editor .tl-days { grid-template-columns: 1fr 1fr; } }
+.tl.tl-editor { --nw: 124px; gap: 10px; }
+.tl-editor .tl-days { gap: 8px; }
+.tl-editor .tl-day { gap: 0; padding: 8px 12px 8px; }
+.tl-editor .tl-dh h3 { font-size: 15px; }
+.tl-editor .tl-track { height: 24px; }
+.tl-editor .tl-bar { line-height: 20px; }
+@media (max-width: 600px) { .tl.tl-editor { --nw: 92px; } }
+.tl-edit { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; border-radius: 8px; padding: 2px 4px; margin: 0 -4px; width: calc(100% + 8px); cursor: pointer; }
+.tl-edit:hover { background: var(--paper); }
+.tl-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.tl-add { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); opacity: .45; font-size: 16px; }
+.tl-edit:hover .tl-add { opacity: 1; color: var(--accent); }
+.tl-rest { position: absolute; inset: 2px 0; display: flex; align-items: center; padding-left: 8px; font-size: 12px; font-weight: 600; color: var(--off); }
+.tl-leave.under { opacity: .55; z-index: 0; }
+.tl-edit .tl-bar { z-index: 1; }
 .presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .presets:empty { display: none; }
 .chip-btn { border: 1px solid var(--line); background: var(--paper); border-radius: 99px; padding: 6px 12px; font-family: var(--mono); font-size: 13px; }
@@ -377,9 +376,8 @@ time-pick > select.tsel:disabled { opacity: .45; }
   #printArea .tl-who { font-size: 8pt; } #printArea .tl-legend .tl-who { padding: 1px 7px 1px 4px; } #printArea .tl-who i { width: 9px; height: 9px; }
   #printArea .tl-recap { border-radius: 8px; } #printArea .tl-recap th, #printArea .tl-recap td { padding: .6mm 2mm; font-size: 8pt; }
   #printArea .tl-rh { font-size: 10pt; padding: 1mm 2mm 0; } #printArea .tl-recap .lg { display: inline; } #printArea .tl-recap .sm { display: none; }
-  #printArea .tgrid { min-width: 0; width: 100%; font-size: 10pt; border: 1px solid #000; }
-  #printArea .tgrid th, #printArea .tgrid td { border: 1px solid #999; padding: 2mm 1mm; background: #fff !important; color: #000 !important; position: static; }
-  #printArea .tgrid thead th { background: #eee !important; }
-  #printArea .tgrid tr.me > * { background: #fff !important; }
-  #printArea .tgrid td.off, #printArea .tgrid td em { color: #000 !important; }
 }
+
+/* Noms : version courte (« Frederick P. ») sur téléphone, dans la frise et le récapitulatif */
+.nm-s { display: none; }
+@media (max-width: 600px) { .tl-n .nm-l, .tl-recap .nm-l { display: none; } .tl-n .nm-s, .tl-recap .nm-s { display: inline; } }
