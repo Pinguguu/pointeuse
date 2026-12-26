@@ -331,8 +331,8 @@ time-pick > select.tsel:disabled { opacity: .45; }
 .tl-n { font-weight: 600; font-size: 13px; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; }
 .tl-n i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
 .tl-t { font: 600 12.5px var(--mono); text-align: right; }
-.tl-track { position: relative; height: 26px; border-radius: 6px;
-  background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px calc(100% / var(--cols))); }
+.tl-track { position: relative; height: 26px; border-radius: 6px; background-color: var(--card);
+  background-image: repeating-linear-gradient(90deg, var(--line) 0 1px, var(--card) 1px calc(100% / var(--cols))); }
 .tl-bar { position: absolute; top: 2px; bottom: 2px; border-radius: 6px; background: var(--c); color: var(--on);
   font: 600 11.5px/22px var(--mono); padding: 0 6px; white-space: nowrap; overflow: hidden; }
 .tl-bar.tight { font-size: 9.5px; padding: 0 3px; letter-spacing: -.02em; }
@@ -355,7 +355,7 @@ time-pick > select.tsel:disabled { opacity: .45; }
 /* ---------- Impression : uniquement le planning de la semaine, sur une seule page A4 paysage ---------- */
 /* La zone imprimée est cachée à l'écran ; sa mise en page (ci-dessous, hors @media print) sert aussi à la
    mesurer avant l'impression, pour la réduire si elle dépasse une page (voir printTeam). */
-#printArea { display: none; color: #000; font: 9pt var(--body); }
+#printArea { display: none; color: #000; font: 9pt var(--body); background: #fff; color-scheme: light; }
 #printArea.measure { display: block; position: fixed; left: -20000px; top: 0; width: 1047px; }
 #printArea h1 { font-size: 18pt; margin: 0 0 6mm; }
 #printArea p { font-size: 8pt; color: #444; margin-top: 2mm; }
@@ -382,7 +382,9 @@ time-pick > select.tsel:disabled { opacity: .45; }
 #printArea .tl-rh { font-size: 10pt; padding: 1mm 2mm 0; } #printArea .tl-recap .lg { display: inline; } #printArea .tl-recap .sm { display: none; }
 @media print {
   @page { size: A4 landscape; margin: 10mm; }
-  body { background: #fff; padding: 0; }
+  :root, :root:not([data-theme="light"]) { color-scheme: light !important; }
+  html, body { background: #fff !important; color-scheme: light; }
+  body { padding: 0; }
   body > *:not(#printArea) { display: none !important; }
   #printArea { display: block !important; }
 }
