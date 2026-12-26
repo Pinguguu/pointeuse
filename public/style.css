@@ -276,8 +276,7 @@ time-pick > select.tsel:disabled { opacity: .45; }
 .pub-note { margin: 0; font-size: 14px; color: var(--muted); background: var(--paper); border-radius: 10px; padding: 8px 12px; }
 .pub-note.ok { color: var(--in); background: var(--in-soft); }
 .pub-note.warn { color: var(--off); background: var(--off-soft); }
-/* Éditeur (onglet Équipe) : frise modifiable, deux colonnes de jours sur grand écran */
-@media (min-width: 900px) { .tl-editor .tl-days { grid-template-columns: 1fr 1fr; } }
+/* Éditeur (onglet Équipe) : frise modifiable, une journée par ligne */
 .tl.tl-editor { --nw: 124px; gap: 10px; }
 .tl-editor .tl-days { gap: 8px; }
 .tl-editor .tl-day { gap: 0; padding: 8px 12px 8px; }
@@ -321,9 +320,10 @@ time-pick > select.tsel:disabled { opacity: .45; }
 .tl-empty h3, .tl-date, .tl-count, .tl-none { color: var(--muted); font-size: 13px; }
 .tl-none { font-weight: 600; } .tl-count { margin-left: auto; font-size: 12.5px; }
 .tl-axis, .tl-row { display: grid; grid-template-columns: var(--nw) 1fr 44px; gap: 8px; align-items: center; }
-.tl-scale { position: relative; height: 14px; font: 500 11px var(--mono); color: var(--muted); }
-.tl-scale span { position: absolute; transform: translateX(-50%); }
-.tl-scale span:first-child { transform: none; } .tl-scale span:last-child { transform: translateX(-100%); }
+/* Heures centrées sur leur trait ; quand la frise est étroite (deux colonnes, téléphone), une sur deux */
+.tl-scale { position: relative; height: 14px; font: 500 11px var(--mono); color: var(--muted); container-type: inline-size; }
+.tl-scale span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+@container (max-width: 340px) { .tl-scale span.odd { display: none; } }
 @media (max-width: 600px) { .tl-scale span.odd { display: none; } .tl { --nw: 62px; } .tl-axis, .tl-row { gap: 6px; } .tl-bar { font-size: 10.5px; padding: 0 4px; } .tl-h { display: none; }
   .tl-recap th, .tl-recap td { padding: 5px 2px; font-size: 11px; } .tl-recap td:first-child, .tl-recap th:first-child { padding-left: 8px; }
   .tl-recap .tl-who { font-size: 12px; gap: 5px; } .tl-recap .tl-who i { width: 9px; height: 9px; }
