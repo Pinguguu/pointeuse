@@ -1004,8 +1004,7 @@
     const W = 860, P = 28, NAME = 110, TOT = 56, X0 = P + 14 + NAME, X1 = W - P - 14 - TOT, RH = 32, scale = 2;
     const at = x => X0 + ((x - tl.lo) / span) * (X1 - X0);
     const dayH = d => d.items.length ? 34 + 18 + d.items.length * RH + 10 : 40;
-    const recapH = 36 + tl.people.length * 28 + 12;
-    const H = P + 64 + 40 + tl.days.reduce((s, d) => s + dayH(d) + 10, 0) + recapH + 34 + P;
+    const H = P + 64 + 40 + tl.days.reduce((s, d) => s + dayH(d) + 10, 0) + 34 + P;
     const cv = document.createElement("canvas"); cv.width = W * scale; cv.height = H * scale;
     const c = cv.getContext("2d"); c.scale(scale, scale); c.textBaseline = "middle";
     const text = (s, x, y, font, color, align = "left") => { c.font = font; c.fillStyle = color; c.textAlign = align; c.fillText(s, x, y); };
@@ -1058,26 +1057,7 @@
       }
       y += h + 10;
     }
-    // Récapitulatif
-    rrect(P, y, W - 2 * P, recapH, 12, "#fff", RC.line);
-    const cols = t.days.length + 2, cw = (W - 2 * P - 28 - 130) / cols;
-    text("Récapitulatif", P + 14, y + 20, `700 15px ${RF.display}`, RC.ink);
-    t.days.forEach((ds, i) => text(fr(parse(ds), { weekday: "short" }).replace(".", ""), P + 14 + 130 + cw * i + cw / 2, y + 20, `600 11.5px ${RF.body}`, RC.muted, "center"));
-    text("Total", P + 14 + 130 + cw * 7 + cw / 2, y + 20, `600 11.5px ${RF.body}`, RC.muted, "center");
-    text("Jours", P + 14 + 130 + cw * 8 + cw / 2, y + 20, `600 11.5px ${RF.body}`, RC.muted, "center");
-    let ty = y + 50;
-    for (const p of tl.people) {
-      c.beginPath(); c.arc(P + 20, ty, 5, 0, 7); c.fillStyle = p.c; c.fill();
-      text(p.name, P + 32, ty, `600 13px ${RF.body}`, RC.ink);
-      tl.days.forEach((d, i) => {
-        const it = d.items.find(q => q.p.id === p.id); if (!it) return;
-        text(it.segs ? hfmt(it.min) : "Congé", P + 14 + 130 + cw * i + cw / 2, ty, it.segs ? `500 12.5px ${RF.mono}` : `600 12px ${RF.body}`, it.segs ? RC.ink : RC.cp, "center");
-      });
-      text(hfmt(p.total), P + 14 + 130 + cw * 7 + cw / 2, ty, `600 12.5px ${RF.mono}`, RC.ink, "center");
-      text(String(p.days), P + 14 + 130 + cw * 8 + cw / 2, ty, `500 12.5px ${RF.mono}`, RC.ink, "center");
-      ty += 28;
-    }
-    y += recapH + 20;
+    y += 10;
     text(`Publié avec Pointeuse · ${fr(now(), { day: "numeric", month: "long", year: "numeric" })} · pointillés = coupure`, P, y, `400 12px ${RF.body}`, RC.muted);
     return new Promise(res => cv.toBlob(res, "image/png"));
   }
