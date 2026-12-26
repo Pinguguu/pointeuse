@@ -923,25 +923,28 @@
     });
     return { people, days, lo, hi };
   }
-  function teamTimelineHtml(t, rows, title, withRecap = true) {
+  function teamTimelineHtml(t, rows, title, withRecap = true, everyone = false) {
     if (!t.members.length) return `<p class="hint">Personne dans l'équipe pour l'instant.</p>`;
     const tl = timeline(t, rows), span = tl.hi - tl.lo, at = x => ((x - tl.lo) / span) * 100;
     const marks = []; for (let x = tl.lo; x <= tl.hi; x += 2) marks.push(x);
     const axis = marks.map((x, i) => `<span class="${i % 2 ? "odd" : ""}" style="left:${at(x)}%">${x % 24}h</span>`).join("");
     const days = tl.days.map(d => {
       const title = `<h3>${fr(parse(d.ds), { weekday: "long" })}</h3><span class="tl-date">${fr(parse(d.ds), { day: "numeric", month: "short" })}</span>`;
+      const dayLabel = `<b class="tl-axday">${fr(parse(d.ds), { weekday: "long" })} <span>${fr(parse(d.ds), { day: "numeric", month: "short" })}</span></b>`;
       if (!d.items.length) return `<section class="tl-day tl-empty"><div class="tl-dh">${title}<span class="tl-none">Personne au planning</span></div></section>`;
       const working = d.items.filter(it => it.segs).length;
-      const rowsHtml = d.items.map(it => {
+      // everyone : toute l'équipe chaque jour (forme de la feuille papier), repos écrit, absents laissés vides
+      const list = everyone ? tl.people.map(p => d.items.find(it => it.p.id === p.id) || { p, rest: !!(((rows || {})[p.id] || {})[d.ds] || {}).off }) : d.items;
+      const rowsHtml = list.map(it => {
         const st = `--c:${it.p.c};--on:${it.p.on}`;
         const inner = it.segs
           ? it.segs.slice(1).map((s, k) => `<i class="tl-gap" style="left:${at(it.segs[k].y)}%;width:${at(s.x) - at(it.segs[k].y)}%"></i>`).join("")
             + it.segs.map(s => `<b class="tl-bar" data-l="${s.label}" style="left:${at(s.x)}%;width:${at(s.y) - at(s.x)}%">${s.label.replace(/h$/, '<span class="tl-h">h</span>')}</b>`).join("")
-          : `<b class="tl-leave">Congé</b>`;
+          : it.leave ? `<b class="tl-leave">Congé</b>` : it.rest ? `<b class="tl-rest">Repos</b>` : "";
         return `<div class="tl-row" style="${st}"><span class="tl-n"><i></i>${nameHtml(it.p.name)}</span><div class="tl-track" style="--cols:${span}">${inner}</div><span class="tl-t">${it.segs ? dur(it.min).replace(" h ", "h").replace("h00", "h") : ""}</span></div>`;
       }).join("");
       return `<section class="tl-day"><div class="tl-dh">${title}<span class="tl-count">${working} en service</span></div>
-        <div class="tl-axis"><span></span><div class="tl-scale">${axis}</div><span></span></div>${rowsHtml}</section>`;
+        <div class="tl-axis"><span>${everyone ? dayLabel : ""}</span><div class="tl-scale">${axis}</div><span></span></div>${rowsHtml}</section>`;
     }).join("");
     const legend = tl.people.map(p => `<span class="tl-who" style="--c:${p.c}"><i></i>${esc(p.name)} <b>${dur(p.total).replace(" h ", "h").replace("h00", "h")}</b></span>`).join("");
     // Sur téléphone, le récap se resserre : jours en une lettre, « C » pour congé, « Tot. » et « J ».
@@ -1075,20 +1078,20 @@
   }
   function printTeam(t, rows, mon) {
     const pa = $("printArea");
-    pa.innerHTML = `<div class="tl-k">Planning de salle</div><h1>${esc(weekLabel(mon))}</h1>${teamTimelineHtml(t, rows, "", false)}<p>Publié avec Pointeuse · ${fr(now(), { day: "numeric", month: "long", year: "numeric" })} · pointillés = coupure</p>`;
+    pa.innerHTML = `<div class="tl-k">Planning de salle</div><h1>${esc(weekLabel(mon))}</h1>${teamTimelineHtml(t, rows, "", false, true)}<p>Publié avec Pointeuse · ${fr(now(), { day: "numeric", month: "long", year: "numeric" })} · pointillés = coupure</p>`;
     // Toujours une seule page A4 paysage : on mesure la semaine à la largeur de la page (277 × 190 mm, soit
     // 1047 × 718 px CSS une fois les marges de 10 mm retirées) et on la réduit d'autant qu'il faut.
-    // Avec beaucoup de monde, une 3e colonne de jours si elle réduit moins le texte (au-delà, les barres seraient trop étroites).
+    // Forme de la feuille papier : une colonne de jours. Pour une grande équipe, si le texte devait être réduit
+    // de plus de 40 %, deux colonnes de jours à la place (la page reste unique et lisible).
     const W = 1047, H = 718, days = pa.querySelector(".tl-days");
     pa.style.zoom = ""; pa.style.width = ""; pa.classList.add("measure");
-    let best = { cols: 2, k: 0 };
-    for (const cols of [2, 3]) {
-      if (days) days.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
-      const k = Math.min(1, (H * 0.96) / pa.scrollHeight);
-      if (k > best.k + 0.02) best = { cols, k };
-      if (k >= 1) break;
+    if (days) days.style.gridTemplateColumns = "";
+    const best = { k: Math.min(1, (H * 0.92) / pa.scrollHeight) };
+    if (best.k < 0.6 && days) {
+      days.style.gridTemplateColumns = "1fr 1fr";
+      const k2 = Math.min(1, (H * 0.92) / pa.scrollHeight);
+      if (k2 > best.k) best.k = k2; else days.style.gridTemplateColumns = "";
     }
-    if (days) days.style.gridTemplateColumns = `repeat(${best.cols}, 1fr)`;
     fitBars(pa); // barres étroites : horaire plus petit, sinon à côté
     pa.classList.remove("measure");
     if (best.k < 1) { pa.style.zoom = best.k; pa.style.width = `${W / best.k}px`; }

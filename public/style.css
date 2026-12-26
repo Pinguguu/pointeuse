@@ -363,10 +363,15 @@ time-pick > select.tsel:disabled { opacity: .45; }
 #printArea * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 #printArea .tl-k { font-size: 8pt; letter-spacing: .1em; text-transform: uppercase; color: #5b667a; font-weight: 600; }
 #printArea h1 { font-size: 15pt; margin: 0 0 2mm; }
-#printArea .tl { --nw: 76px; gap: 2mm; }
-#printArea .tl-n .nm-l { display: none; } #printArea .tl-n .nm-s { display: inline; }
-#printArea .tl-days { grid-template-columns: 1fr 1fr; gap: 2mm; }
-#printArea .tl-day { padding: 1.5mm 2.5mm 2mm; gap: .5mm; border-radius: 8px; break-inside: avoid; }
+#printArea .tl { --nw: 118px; gap: 2mm; }
+/* Forme de la feuille papier : jours empilés, le nom du jour sur la ligne des heures, toute l'équipe en dessous */
+#printArea .tl-day:not(.tl-empty) .tl-dh { display: none; }
+#printArea .tl-axday { font: 700 10pt var(--display); text-transform: capitalize; color: var(--ink); white-space: nowrap; }
+#printArea .tl-axday span { font: 400 8pt var(--body); color: var(--muted); text-transform: none; }
+#printArea .tl-axis { align-items: end; }
+#printArea .tl-rest { font-size: 7.5pt; }
+#printArea .tl-days { grid-template-columns: 1fr; gap: 1.5mm; }
+#printArea .tl-day { padding: 1mm 2.5mm 1.5mm; gap: .3mm; border-radius: 6px; break-inside: avoid; }
 #printArea .tl-dh h3 { font-size: 11pt; } #printArea .tl-date, #printArea .tl-count, #printArea .tl-none { font-size: 8pt; }
 #printArea .tl-axis, #printArea .tl-row { grid-template-columns: var(--nw) 1fr 32px; gap: 4px; }
 #printArea .tl-scale { height: 10px; font-size: 7pt; }
