@@ -1094,7 +1094,7 @@
     reportOpener = opener; $("report").hidden = false; (canShare ? $("rShare") : $("rSave")).focus();
   }
   function printTeam(t, rows, mon) {
-    $("printArea").innerHTML = `<div class="tl-k">Planning de salle</div><h1>${esc(weekLabel(mon))}</h1>${teamTimelineHtml(t, rows)}<p>Publié avec Pointeuse · ${fr(now(), { day: "numeric", month: "long", year: "numeric" })} · pointillés = coupure</p>`;
+    $("printArea").innerHTML = `<div class="tl-k">Planning de salle</div><h1>${esc(weekLabel(mon))}</h1>${teamTimelineHtml(t, rows, "", false)}<p>Publié avec Pointeuse · ${fr(now(), { day: "numeric", month: "long", year: "numeric" })} · pointillés = coupure</p>`;
     window.print();
   }
 
