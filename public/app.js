@@ -1074,7 +1074,24 @@
     reportOpener = opener; $("report").hidden = false; (canShare ? $("rShare") : $("rSave")).focus();
   }
   function printTeam(t, rows, mon) {
-    $("printArea").innerHTML = `<div class="tl-k">Planning de salle</div><h1>${esc(weekLabel(mon))}</h1>${teamTimelineHtml(t, rows, "", false)}<p>Publié avec Pointeuse · ${fr(now(), { day: "numeric", month: "long", year: "numeric" })} · pointillés = coupure</p>`;
+    const pa = $("printArea");
+    pa.innerHTML = `<div class="tl-k">Planning de salle</div><h1>${esc(weekLabel(mon))}</h1>${teamTimelineHtml(t, rows, "", false)}<p>Publié avec Pointeuse · ${fr(now(), { day: "numeric", month: "long", year: "numeric" })} · pointillés = coupure</p>`;
+    // Toujours une seule page A4 paysage : on mesure la semaine à la largeur de la page (277 × 190 mm, soit
+    // 1047 × 718 px CSS une fois les marges de 10 mm retirées) et on la réduit d'autant qu'il faut.
+    // Avec beaucoup de monde, une 3e colonne de jours si elle réduit moins le texte (au-delà, les barres seraient trop étroites).
+    const W = 1047, H = 718, days = pa.querySelector(".tl-days");
+    pa.style.zoom = ""; pa.style.width = ""; pa.classList.add("measure");
+    let best = { cols: 2, k: 0 };
+    for (const cols of [2, 3]) {
+      if (days) days.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+      const k = Math.min(1, (H * 0.96) / pa.scrollHeight);
+      if (k > best.k + 0.02) best = { cols, k };
+      if (k >= 1) break;
+    }
+    if (days) days.style.gridTemplateColumns = `repeat(${best.cols}, 1fr)`;
+    fitBars(pa); // barres étroites : horaire plus petit, sinon à côté
+    pa.classList.remove("measure");
+    if (best.k < 1) { pa.style.zoom = best.k; pa.style.width = `${W / best.k}px`; }
     window.print();
   }
 

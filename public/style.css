@@ -352,30 +352,34 @@ time-pick > select.tsel:disabled { opacity: .45; }
 .tl-recap tr:last-child td { border-bottom: 0; } .tl-tot { font-weight: 600; }
 .tl-cp { color: var(--cp); font-family: var(--body); font-weight: 600; font-size: 12px; }
 
-/* ---------- Impression : uniquement le planning de la semaine ---------- */
-#printArea { display: none; }
+/* ---------- Impression : uniquement le planning de la semaine, sur une seule page A4 paysage ---------- */
+/* La zone imprimée est cachée à l'écran ; sa mise en page (ci-dessous, hors @media print) sert aussi à la
+   mesurer avant l'impression, pour la réduire si elle dépasse une page (voir printTeam). */
+#printArea { display: none; color: #000; font: 9pt var(--body); }
+#printArea.measure { display: block; position: fixed; left: -20000px; top: 0; width: 1047px; }
+#printArea h1 { font-size: 18pt; margin: 0 0 6mm; }
+#printArea p { font-size: 8pt; color: #444; margin-top: 2mm; }
+#printArea { --paper: #f4f5f8; --card: #fff; --ink: #16233b; --muted: #5b667a; --line: #dfe3ea; --cp: #0e7c86; --cp-soft: #dff3f4; font-size: 9pt; }
+#printArea * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+#printArea .tl-k { font-size: 8pt; letter-spacing: .1em; text-transform: uppercase; color: #5b667a; font-weight: 600; }
+#printArea h1 { font-size: 15pt; margin: 0 0 2mm; }
+#printArea .tl { --nw: 76px; gap: 2mm; }
+#printArea .tl-n .nm-l { display: none; } #printArea .tl-n .nm-s { display: inline; }
+#printArea .tl-days { grid-template-columns: 1fr 1fr; gap: 2mm; }
+#printArea .tl-day { padding: 1.5mm 2.5mm 2mm; gap: .5mm; border-radius: 8px; break-inside: avoid; }
+#printArea .tl-dh h3 { font-size: 11pt; } #printArea .tl-date, #printArea .tl-count, #printArea .tl-none { font-size: 8pt; }
+#printArea .tl-axis, #printArea .tl-row { grid-template-columns: var(--nw) 1fr 32px; gap: 4px; }
+#printArea .tl-scale { height: 10px; font-size: 7pt; }
+#printArea .tl-n, #printArea .tl-t { font-size: 8pt; } #printArea .tl-n i { width: 7px; height: 7px; }
+#printArea .tl-track { height: 14px; } #printArea .tl-bar { font-size: 7.5pt; line-height: 11px; top: 1.5px; bottom: 1.5px; } #printArea .tl-leave { font-size: 7.5pt; }
+#printArea .tl-who { font-size: 8pt; } #printArea .tl-legend .tl-who { padding: 1px 7px 1px 4px; } #printArea .tl-who i { width: 9px; height: 9px; }
+#printArea .tl-recap { border-radius: 8px; } #printArea .tl-recap th, #printArea .tl-recap td { padding: .6mm 2mm; font-size: 8pt; }
+#printArea .tl-rh { font-size: 10pt; padding: 1mm 2mm 0; } #printArea .tl-recap .lg { display: inline; } #printArea .tl-recap .sm { display: none; }
 @media print {
   @page { size: A4 landscape; margin: 10mm; }
   body { background: #fff; padding: 0; }
   body > *:not(#printArea) { display: none !important; }
-  #printArea { display: block !important; color: #000; font: 11pt var(--body); }
-  #printArea h1 { font-size: 18pt; margin: 0 0 6mm; }
-  #printArea p { font-size: 8pt; color: #444; margin-top: 2mm; }
-  #printArea { --paper: #f4f5f8; --card: #fff; --ink: #16233b; --muted: #5b667a; --line: #dfe3ea; --cp: #0e7c86; --cp-soft: #dff3f4; font-size: 9pt; }
-  #printArea * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  #printArea .tl-k { font-size: 8pt; letter-spacing: .1em; text-transform: uppercase; color: #5b667a; font-weight: 600; }
-  #printArea h1 { font-size: 15pt; margin: 0 0 2mm; }
-  #printArea .tl { --nw: 52px; gap: 2mm; }
-  #printArea .tl-days { grid-template-columns: 1fr 1fr; gap: 2mm; }
-  #printArea .tl-day { padding: 1.5mm 2.5mm 2mm; gap: .5mm; border-radius: 8px; break-inside: avoid; }
-  #printArea .tl-dh h3 { font-size: 11pt; } #printArea .tl-date, #printArea .tl-count, #printArea .tl-none { font-size: 8pt; }
-  #printArea .tl-axis, #printArea .tl-row { grid-template-columns: var(--nw) 1fr 32px; gap: 4px; }
-  #printArea .tl-scale { height: 10px; font-size: 7pt; } #printArea .tl-scale span.odd { display: inline; }
-  #printArea .tl-n, #printArea .tl-t { font-size: 8pt; } #printArea .tl-n i { width: 7px; height: 7px; }
-  #printArea .tl-track { height: 14px; } #printArea .tl-bar { font-size: 7.5pt; line-height: 11px; top: 1.5px; bottom: 1.5px; } #printArea .tl-leave { font-size: 7.5pt; }
-  #printArea .tl-who { font-size: 8pt; } #printArea .tl-legend .tl-who { padding: 1px 7px 1px 4px; } #printArea .tl-who i { width: 9px; height: 9px; }
-  #printArea .tl-recap { border-radius: 8px; } #printArea .tl-recap th, #printArea .tl-recap td { padding: .6mm 2mm; font-size: 8pt; }
-  #printArea .tl-rh { font-size: 10pt; padding: 1mm 2mm 0; } #printArea .tl-recap .lg { display: inline; } #printArea .tl-recap .sm { display: none; }
+  #printArea { display: block !important; }
 }
 
 /* Noms : version courte (« Frederick P. ») sur téléphone, dans la frise et le récapitulatif */
