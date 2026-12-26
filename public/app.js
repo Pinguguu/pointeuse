@@ -923,7 +923,7 @@
     });
     return { people, days, lo, hi };
   }
-  function teamTimelineHtml(t, rows, title) {
+  function teamTimelineHtml(t, rows, title, withRecap = true) {
     if (!t.members.length) return `<p class="hint">Personne dans l'équipe pour l'instant.</p>`;
     const tl = timeline(t, rows), span = tl.hi - tl.lo, at = x => ((x - tl.lo) / span) * 100;
     const marks = []; for (let x = tl.lo; x <= tl.hi; x += 2) marks.push(x);
@@ -951,9 +951,9 @@
       return `<td>${!it ? "" : it.segs ? dur(it.min).replace(" h ", "h").replace("h00", "h").replace(/h$/, '<span class="tl-h">h</span>') : '<span class="tl-cp"><span class="lg">Congé</span><span class="sm">C</span></span>'}</td>`;
     }).join("")}<td class="tl-tot">${dur(p.total).replace(" h ", "h").replace("h00", "h")}</td><td>${p.days}</td></tr>`).join("");
     const top = title ? `<div><div class="tl-k">Planning de salle</div><h2 class="tl-title">${esc(title)}</h2></div>` : "";
-    const foot = title ? `<p class="tl-foot">Publié avec Pointeuse · pointillés = coupure<span class="tl-cnote"> · C = congé</span></p>` : "";
+    const foot = title ? `<p class="tl-foot">Publié avec Pointeuse · pointillés = coupure${withRecap ? '<span class="tl-cnote"> · C = congé</span>' : ""}</p>` : "";
     return `<div class="tl">${top}<div class="tl-legend">${legend}</div><div class="tl-days">${days}</div>
-      <div class="tl-recap"><h3 class="tl-rh">Récapitulatif</h3><table><thead><tr><th></th>${head}<th><span class="lg">Total</span><span class="sm">Tot.</span></th><th><span class="lg">Jours</span><span class="sm">J</span></th></tr></thead><tbody>${recap}</tbody></table></div>${foot}</div>`;
+      ${withRecap ? `<div class="tl-recap"><h3 class="tl-rh">Récapitulatif</h3><table><thead><tr><th></th>${head}<th><span class="lg">Total</span><span class="sm">Tot.</span></th><th><span class="lg">Jours</span><span class="sm">J</span></th></tr></thead><tbody>${recap}</tbody></table></div>` : ""}${foot}</div>`;
   }
 
   // Onglet Équipe : la même frise, en version modifiable. Chaque jour liste tout le monde ; une ligne
@@ -1224,7 +1224,7 @@
     if (pTeam && pTeam.days[0] === key) { $("pTeamPanel").hidden = false; return; }
     let r; try { r = await api("GET", "/api/team/" + key); } catch { return; }
     if (ticket !== pTeamTicket || !r.published) return;
-    pTeam = r; $("pTeamGrid").innerHTML = teamTimelineHtml(r, r.published.rows, weekLabel(pWeek)); $("pTeamPanel").hidden = false; fitBars($("pTeamGrid"));
+    pTeam = r; $("pTeamGrid").innerHTML = teamTimelineHtml(r, r.published.rows, weekLabel(pWeek), false); $("pTeamPanel").hidden = false; fitBars($("pTeamGrid"));
   }
   $("pTeamImage").onclick = () => pTeam && showTeamImage(pTeam, pTeam.published.rows, pWeek, $("pTeamImage"));
   $("pTeamPrint").onclick = () => pTeam && printTeam(pTeam, pTeam.published.rows, pWeek);
