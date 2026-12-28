@@ -216,7 +216,7 @@
     if (tab === "team") { if (S.team.manager) loadTeam(); else setTab("dash"); }
     renderTeamNotice(); renderSwaps();
     $("auth").hidden = true;
-    if (firstOpen) { $("app").hidden = true; $("badge").hidden = false; badgeTouched = false; tickBadge(); }
+    if (firstOpen) { $("app").hidden = false; pick = null; setTab("badge"); tickBadge(); window.scrollTo(0, 0); }
     renderSync(); render();
     if (Object.keys(pending).length && r) flush();
   }
@@ -243,7 +243,7 @@
     inviteRequired = !!invite;
     wk = null; $("wkBox").hidden = true; $("wkScript").value = "";
     S.swaps = []; $("swNotices").innerHTML = "";
-    $("badge").hidden = true; $("app").hidden = true; $("auth").hidden = false;
+    $("app").hidden = true; $("auth").hidden = false;
     setAuthMode(authMode); showCard(card);
     if (msg) { $("auErr").textContent = msg; $("auErr").hidden = false; }
   }
@@ -348,42 +348,19 @@
   // ---------- Créneaux de 5 minutes ----------
   const roundQ = t => { const m = Math.round(toMin(t) / 5) * 5 % 1440; return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; };
   const slotSelect = (id, value, extra = "") => `<time-pick id="${id}" value="${value}" ${extra}></time-pick>`;
-  // Heure d'arrivée habituelle : la plus récente saisie, sinon 09:00.
-  function lastArrival() {
-    const all = Object.values(S.months).flatMap(m => Object.entries(m)).filter(([, e]) => e.in).sort((a, b) => b[0].localeCompare(a[0]));
-    return all[0] ? roundQ(all[0][1].in) : "09:00";
-  }
-
-  // ---------- Écran de pointage ----------
-  let badgeTouched = false, cutOn = false;
+  // ---------- Écran Pointer ----------
+  // Un gros bouton dit quoi faire (Je commence, Je pars en coupure, Je reprends, Je termine) et enregistre l'heure
+  // proposée en un appui. Les molettes servent à choisir une autre heure ou à corriger une étape déjà pointée.
+  const STEP_ART = { in: "l'arrivée", out: "la coupure", in2: "la reprise", out2: "le départ" };
+  const STEP_LBL = { in: "Arrivée", out: "Coupure", in2: "Reprise", out2: "Départ" };
+  const STEP_VERB = { in: "Je commence", out: "Je pars en coupure", in2: "Je reprends", out2: "Je termine" };
+  let cutPref = null, pick = null, badgeDay = "";
   function tickBadge() {
     const d = now();
     $("bClock").innerHTML = `${hm(d)}<span class="sec">${pad(d.getSeconds())}</span>`;
-    $("bDate").textContent = fr(d, { weekday: "long", day: "numeric", month: "long", year: "numeric" }).replace(/^./, c => c.toUpperCase());
+    $("bDate").textContent = fr(d, { weekday: "long", day: "numeric", month: "long" }).replace(/^./, c => c.toUpperCase());
+    if (d.getSeconds() === 0 && !pick) renderBadge();
   }
-  const nowAfter = t => { const r = roundQ(hm(now())); return t && toMin(r) > toMin(t) ? r : ""; };
-  // Préremplissage : ce qui est déjà pointé aujourd'hui, sinon le planning, sinon l'heure qu'il est.
-  function fillBadgeSelects() {
-    const ds = ymd(now()), e = entry(ds) || {}, p = (workPlan(ds) && !workPlan(ds).off) ? workPlan(ds) : {};
-    cutOn = !!(e.in2 || (!e.out2 && p.start2 && (!e.out || e.out === p.end)));
-    const vIn = e.in || p.start || lastArrival();
-    let vOut, vIn2 = "", vOut2 = "";
-    if (cutOn) {
-      vOut = e.out || p.end || "";
-      vIn2 = e.in2 || p.start2 || "";
-      vOut2 = e.out2 || nowAfter(vIn2) || p.end2 || "";
-    } else vOut = e.out || nowAfter(vIn) || p.end || "";
-    setBadgeValues(vIn, vOut, vIn2, vOut2);
-  }
-  function setBadgeValues(vIn, vOut, vIn2, vOut2) {
-    $("bInSel").value = vIn; $("bOutSel").value = vOut; $("bIn2Sel").value = vIn2; $("bOut2Sel").value = vOut2;
-  }
-  const badgeEntry = () => {
-    const v = id => $(id).value || null;
-    const e = { in: v("bInSel"), out: v("bOutSel") };
-    if (cutOn) { if (v("bIn2Sel")) e.in2 = v("bIn2Sel"); if (v("bOut2Sel")) e.out2 = v("bOut2Sel"); }
-    return e;
-  };
   // Message d'erreur si les horaires ne se suivent pas, sinon null.
   function shiftError(e) {
     if (e.out2 && !e.in2) return "Indiquez l'heure de reprise.";
@@ -391,45 +368,149 @@
     if (e.in2 && toMin(e.out) >= toMin(e.in) && toMin(e.in2) <= toMin(e.out)) return "La reprise doit être après le début de la coupure.";
     return null;
   }
-  function renderBadge() {
-    const e = entry(ymd(now())) || {};
-    if (!badgeTouched) fillBadgeSelects();
-    $("bCutRow").hidden = !cutOn;
-    $("bCut").textContent = cutOn ? "Retirer la coupure" : "Ajouter une coupure";
-    $("bCut").setAttribute("aria-expanded", cutOn);
-    $("bOutLbl").textContent = cutOn ? "Coupure" : "Départ";
-    const b = badgeEntry(), err = shiftError(b);
-    $("bPreview").innerHTML = err ? `<span class="err">${err}</span>`
-      : !b.out ? "Vous pouvez enregistrer l'arrivée seule et compléter le reste plus tard."
-      : cutOn && !b.in2 ? `Premier service : <b>${dur(worked(b))}</b>. Vous pourrez ajouter la reprise plus tard.`
-      : `Temps travaillé : <b>${dur(worked(b))}</b>${b.in2 ? ` (${timesText(b)})` : ""}`;
-    $("bSave").disabled = !!err;
-    $("bStatus").textContent = e.cp ? "Aujourd'hui est un jour de congé payé." : e.off ? "Aujourd'hui est marqué comme jour off." : e.in ? `Déjà enregistré aujourd'hui : ${timesText(e)}.`
-      : isSchoolDay(ymd(now())) ? `Semaine de cours : aujourd'hui compte ${dur(schoolPerDay())} automatiquement. Pointez seulement si vous travaillez quand même.` : "";
+  // Où en est la journée : étapes (2 sans coupure, 4 avec), prochaine étape, planning du jour.
+  function badgeState() {
+    const ds = ymd(now());
+    if (badgeDay !== ds) { badgeDay = ds; cutPref = null; pick = null; }
+    const e = entry(ds) || {}, wp = workPlan(ds), p = wp && !wp.off ? wp : {};
+    let cut;
+    if (e.in2 || e.out2) cut = true;
+    else if (cutPref !== null) cut = cutPref;
+    // Coupure prévue : on la propose, sauf si le premier service est fini et que la fin prévue est passée.
+    else cut = !!p.start2 && !(e.out && p.end2 && toMin(hm(now())) >= toMin(p.end2));
+    const steps = cut ? ["in", "out", "in2", "out2"] : ["in", "out"];
+    const lbl = k => k === "out" && !cut ? "Départ" : STEP_LBL[k];
+    const art = k => k === "out" && !cut ? "le départ" : STEP_ART[k];
+    const verb = k => k === "out" && !cut ? "Je termine" : STEP_VERB[k];
+    const planOf = k => k === "in" ? p.start : k === "out" ? (cut ? p.end : p.end2 || p.end) : k === "in2" ? p.start2 : p.end2;
+    const next = steps.find(k => !e[k]) || null;
+    return { ds, e, p, cut, steps, lbl, art, verb, planOf, next, rest: !!(wp && wp.off) };
   }
-  ["bInSel", "bOutSel", "bIn2Sel", "bOut2Sel"].forEach(id => $(id).addEventListener("change", () => { badgeTouched = true; renderBadge(); }));
-  $("bCut").onclick = () => {
-    // Ajouter : l'heure de départ choisie devient la fin du second service. Retirer : l'inverse.
-    const vIn = $("bInSel").value, vOut = $("bOutSel").value, vOut2 = $("bOut2Sel").value;
-    const p = workPlan(ymd(now())) || {};
-    cutOn = !cutOn; badgeTouched = true;
-    if (cutOn) setBadgeValues(vIn, p.start2 ? p.end || "" : "", p.start2 || "", vOut || p.end2 || "");
-    else setBadgeValues(vIn, vOut2 || vOut, "", "");
+  // Heure proposée : celle du planning si on en est à 10 min près, sinon l'heure qu'il est, arrondie à 5 min.
+  function proposed(st, k) {
+    const t = hm(now()), pl = st.planOf(k);
+    return pl && Math.abs(toMin(pl) - toMin(t)) <= 10 ? pl : roundQ(t);
+  }
+  function renderBadge() {
+    if ($("app").hidden || tab !== "badge") return;
+    const st = badgeState(), { e, p, steps, next } = st;
+    if (pick && !steps.includes(pick.k)) pick = null;
+    // État du moment
+    const since = e.in2 && !e.out2 ? e.in2 : e.in && !e.out ? e.in : null;
+    const done = worked(e, true);
+    const [cls, txt, sub] = e.cp ? ["c-off", "Congé payé", ""] : e.off ? ["c-off", "Jour off", ""]
+      : !e.in ? ["c-idle", "Pas encore pointé", ""]
+      : since ? ["c-in", "En poste", `depuis ${since} · ${dur(done)} faites`]
+      : st.cut && !e.in2 ? ["c-off", "En coupure", `depuis ${e.out} · ${dur(done)} faites`]
+      : ["c-done", "Journée terminée", dur(done)];
+    $("bState").innerHTML = `<span class="chip ${cls}">${txt}</span>${sub ? `<span>${sub}</span>` : ""}`;
+    // Étapes : celles déjà pointées et la prochaine se touchent ; les suivantes attendent leur tour.
+    $("bSteps").className = "bsteps n" + steps.length;
+    $("bSteps").innerHTML = steps.map(k => {
+      const state = pick && pick.k === k ? (e[k] ? "fix" : "on") : e[k] ? "done" : k === next && !pick ? "on" : "";
+      const can = !!e[k] || k === next;
+      return `<button type="button" class="bstep ${state}" data-k="${k}" ${can ? "" : "disabled"} aria-pressed="${!!(pick && pick.k === k)}">${st.lbl(k)}<b>${(pick && pick.k === k ? pick.v : e[k]) || "—"}</b></button>`;
+    }).join("");
+    // Gros bouton
+    const k = pick ? pick.k : next, fixing = !!(pick && e[pick.k]);
+    const v = pick ? pick.v : k ? proposed(st, k) : "";
+    const pl = k ? st.planOf(k) : null;
+    $("bMain").hidden = !k;
+    $("bMain").classList.toggle("fix", fixing);
+    $("bMain").classList.toggle("compact", !!pick);
+    if (k) {
+      $("bMainT").textContent = fixing ? `Corriger ${st.art(k)} · ${v}` : pick ? `${st.verb(k)} à ${v}` : st.verb(k);
+      $("bMainS").textContent = pick ? "" : `à ${v}${pl ? ` · prévu ${pl}` : ""}`;
+    }
+    // Molettes
+    $("bWheel").hidden = !pick;
+    if (pick) $("bWheelInfo").textContent = fixing ? `Pointé ${e[k]}${pl ? ` · prévu ${pl}` : ""}` : pl ? `Prévu ${pl}` : "";
+    $("bWheelNow").hidden = !pick || fixing;
+    // Liens sous le bouton
+    const links = [];
+    if (pick) {
+      links.push(["cancel", "Annuler"]);
+      if (fixing && steps.filter(x => e[x]).pop() === k) links.push(["clear", "Effacer cette heure"]);
+    } else if (k) {
+      links.push(["pick", "Choisir une autre heure"]);
+      if (k === "out" && st.cut && !e.in2) links.push(["nocut", "Je termine (pas de coupure)"]);
+      else if (k === "out" && !st.cut) links.push(["cut", "Je pars en coupure"]);
+      else if (k === "in2") links.push(["nocut", "Pas de reprise aujourd'hui"]);
+    } else if (e.out && !st.cut && !e.off) links.push(["cut", "Ajouter une reprise"]);
+    if (e.off) links.push(["unoff", "Annuler le jour off"]);
+    $("bLinks").innerHTML = links.map(([a, t]) => `<button type="button" class="blink" data-act="${a}">${t}</button>`).join("");
+    // Temps travaillé (avec l'heure choisie aux molettes, le cas échéant)
+    const cand = pick ? { ...e, [pick.k]: pick.v } : e, w = worked(cand, true), pm = planned(p);
+    $("bWorked").innerHTML = e.in || pick ? `<span>Temps travaillé</span><b>${dur(w || 0)}${pm ? ` <span class="arr">→</span> ${dur(pm)} prévu` : ""}</b>`
+      : pm ? `<span>Prévu</span><b>${planText(p)}</b>` : st.rest ? `<span>Prévu</span><b>Repos</b>` : "";
+    $("bStatus").textContent = e.cp ? "Aujourd'hui est un jour de congé payé." : e.off ? "Aujourd'hui est marqué comme jour off."
+      : !e.in && isSchoolDay(st.ds) ? `Semaine de cours : aujourd'hui compte ${dur(schoolPerDay())} automatiquement. Pointez seulement si vous travaillez quand même.` : "";
+    $("bOff").hidden = !!(e.in || e.off || e.cp || pick);
+  }
+
+  // Molettes : une colonne pour l'heure, une pour les minutes (toutes les 5 min), à faire défiler du pouce.
+  const WH = 40;
+  function initWheel(col, vals) {
+    col.innerHTML = vals.map(v => `<div class="wi" role="option" data-v="${v}">${v}</div>`).join("");
+    const mark = i => [...col.children].forEach((x, j) => { x.classList.toggle("on", j === i); x.setAttribute("aria-selected", j === i); });
+    col._idx = () => Math.max(0, Math.min(vals.length - 1, Math.round(col.scrollTop / WH)));
+    col._set = (v, smooth) => { const i = Math.max(0, vals.indexOf(v)); col.scrollTo({ top: i * WH, behavior: smooth ? "smooth" : "auto" }); mark(i); };
+    col._val = () => vals[col._idx()];
+    col.addEventListener("scroll", () => {
+      mark(col._idx()); clearTimeout(col._t);
+      col._t = setTimeout(() => { if (!pick) return; const v = `${$("bwH")._val()}:${$("bwM")._val()}`; if (v !== pick.v) { pick.v = v; renderBadge(); } }, 90);
+    });
+    col.addEventListener("click", ev => { const it = ev.target.closest(".wi"); if (it) col._set(it.dataset.v, true); });
+    col.addEventListener("keydown", ev => {
+      const d = ev.key === "ArrowDown" ? 1 : ev.key === "ArrowUp" ? -1 : 0; if (!d) return;
+      ev.preventDefault(); const i = Math.max(0, Math.min(vals.length - 1, col._idx() + d)); col._set(vals[i], true);
+    });
+  }
+  initWheel($("bwH"), Array.from({ length: 24 }, (_, i) => pad(i)));
+  initWheel($("bwM"), STEPS);
+  function setWheels(v) { const r = roundQ(v); requestAnimationFrame(() => { $("bwH")._set(r.slice(0, 2)); $("bwM")._set(r.slice(3)); }); }
+  function openPick(k) {
+    const st = badgeState(), v = roundQ(st.e[k] || proposed(st, k));
+    pick = { k, v }; $("bErr").hidden = true; renderBadge(); setWheels(v);
+  }
+  $("bSteps").onclick = ev => {
+    const b = ev.target.closest(".bstep"); if (!b || b.disabled) return;
+    if (pick && pick.k === b.dataset.k) { pick = null; renderBadge(); } else openPick(b.dataset.k);
+  };
+  $("bWheelNow").onclick = () => { if (!pick) return; const v = proposed(badgeState(), pick.k); pick.v = v; renderBadge(); setWheels(v); };
+  $("bLinks").onclick = ev => {
+    const a = (ev.target.closest(".blink") || {}).dataset?.act; if (!a) return;
+    const st = badgeState();
+    $("bErr").hidden = true;
+    if (a === "pick") openPick(st.next);
+    else if (a === "cancel") { pick = null; renderBadge(); }
+    else if (a === "cut") { cutPref = true; renderBadge(); }
+    else if (a === "nocut") {
+      cutPref = false;
+      if (st.next === "out") saveStep("out", proposed(badgeState(), "out"));
+      else { toast("Journée terminée"); renderBadge(); }
+    }
+    else if (a === "clear") { const k = pick.k, nm = st.lbl(k); pick = null; setEntry(st.ds, { [k]: null }); toast(`${nm} ${nm === "Départ" ? "effacé" : "effacée"}`); renderBadge(); }
+    else if (a === "unoff") { setEntry(st.ds, { off: null }); toast("Jour off annulé"); renderBadge(); }
+  };
+  function saveStep(k, v) {
+    const st = badgeState(), fixing = !!st.e[k];
+    const patch = { [k]: v, off: null, cp: null };
+    const err = shiftError({ ...st.e, ...patch });
+    if (err) { $("bErr").textContent = err; $("bErr").hidden = false; return; }
+    $("bErr").hidden = true; pick = null;
+    setEntry(st.ds, patch);
+    const name = st.lbl(k), fem = name !== "Départ";
+    const e2 = entry(st.ds) || {};
+    toast(`${name} ${fixing ? "corrigé" : "enregistré"}${fem ? "e" : ""} · ${v}${name === "Départ" && !openShift(e2) ? ` · journée ${dur(worked(e2))}` : ""}`);
     renderBadge();
+  }
+  $("bMain").onclick = () => {
+    const st = badgeState(), k = pick ? pick.k : st.next; if (!k) return;
+    saveStep(k, pick ? pick.v : proposed(st, k));
   };
-  $("bSave").onclick = () => {
-    const ds = ymd(now()), b = badgeEntry();
-    if (shiftError(b)) return;
-    setEntry(ds, { in: b.in, out: b.out, in2: b.in2 || null, out2: b.in2 ? b.out2 || null : null, off: null, cp: null });
-    toast(b.out ? `Journée enregistrée · ${timesText(b)}` : `Arrivée enregistrée · ${b.in}`);
-    showApp();
-  };
-  $("bOff").onclick = () => { setEntry(ymd(now()), { off: true, cp: null, in: null, out: null, in2: null, out2: null }); toast("Jour off enregistré"); showApp(); };
-  $("bSkip").onclick = showApp;
-  $("navPointer").onclick = () => $("openBadge").click();
+  $("bOff").onclick = () => { pick = null; setEntry(ymd(now()), { off: true, cp: null, in: null, out: null, in2: null, out2: null }); toast("Jour off enregistré"); renderBadge(); };
   $("openSet").onclick = () => { setTab("set"); window.scrollTo(0, 0); };
-  $("openBadge").onclick = () => { badgeTouched = false; tickBadge(); $("app").hidden = true; $("badge").hidden = false; renderBadge(); window.scrollTo(0, 0); };
-  function showApp() { $("badge").hidden = true; $("app").hidden = false; render(); window.scrollTo(0, 0); }
 
   // ---------- Onglets ----------
   let tab = "dash";
@@ -438,6 +519,8 @@
     tab = t; try { localStorage.setItem("pointeuse-tab", t); } catch {}
     document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === t));
     $("openSet").classList.toggle("on", t === "set");
+    document.body.dataset.tab = t;
+    if (t !== "badge") pick = null;
     document.querySelectorAll("[data-view]").forEach(v => v.hidden = v.dataset.view !== t);
     if (t === "team" && me) loadTeam();
     render();
@@ -1465,12 +1548,11 @@
 
   // ---------- Rendu ----------
   function render() {
-    if (!$("badge").hidden) renderBadge();
     if ($("app").hidden) return;
-    if (tab === "dash") renderDash(); else if (tab === "hist") renderHist(); else if (tab === "plan") renderPlan(); else if (tab === "team") renderTeam(); else renderSet();
+    if (tab === "badge") renderBadge(); else if (tab === "dash") renderDash(); else if (tab === "hist") renderHist(); else if (tab === "plan") renderPlan(); else if (tab === "team") renderTeam(); else renderSet();
   }
 
-  tickBadge(); setInterval(() => { if (!$("badge").hidden) tickBadge(); }, 1000);
+  tickBadge(); setInterval(() => { if (!$("app").hidden && tab === "badge") tickBadge(); }, 1000);
   setInterval(() => { if (!$("app").hidden && tab === "dash") renderDash(); }, 30000);
   setTab(tab); $("app").hidden = true;
   boot();
