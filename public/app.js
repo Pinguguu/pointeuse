@@ -211,6 +211,8 @@
     saveCache();
     $("who").textContent = me; $("aUser").textContent = me; renderAccount();
     $("tabTeam").hidden = !S.team.manager;
+    // Téléphone : pour le responsable, « Équipe » prend la place de « Réglages » dans la barre ; Réglages passe en haut.
+    document.body.classList.toggle("is-mgr", !!S.team.manager); $("openSet").hidden = !S.team.manager;
     if (tab === "team") { if (S.team.manager) loadTeam(); else setTab("dash"); }
     renderTeamNotice(); renderSwaps();
     $("auth").hidden = true;
@@ -424,6 +426,8 @@
   };
   $("bOff").onclick = () => { setEntry(ymd(now()), { off: true, cp: null, in: null, out: null, in2: null, out2: null }); toast("Jour off enregistré"); showApp(); };
   $("bSkip").onclick = showApp;
+  $("navPointer").onclick = () => $("openBadge").click();
+  $("openSet").onclick = () => { setTab("set"); window.scrollTo(0, 0); };
   $("openBadge").onclick = () => { badgeTouched = false; tickBadge(); $("app").hidden = true; $("badge").hidden = false; renderBadge(); window.scrollTo(0, 0); };
   function showApp() { $("badge").hidden = true; $("app").hidden = false; render(); window.scrollTo(0, 0); }
 
@@ -433,13 +437,17 @@
   function setTab(t) {
     tab = t; try { localStorage.setItem("pointeuse-tab", t); } catch {}
     document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === t));
+    $("openSet").classList.toggle("on", t === "set");
     document.querySelectorAll("[data-view]").forEach(v => v.hidden = v.dataset.view !== t);
     if (t === "team" && me) loadTeam();
     render();
   }
   document.querySelectorAll(".tab").forEach(b => b.onclick = () => {
     // Si la page est descendue, le nouvel onglet s'ouvre en haut, juste sous la barre d'onglets.
-    const bar = document.querySelector(".tabs"), stickTop = parseFloat(getComputedStyle(bar).top) || 0;
+    const bar = document.querySelector(".tabs");
+    // Barre en bas (téléphone) : le nouvel onglet s'ouvre simplement en haut de page.
+    if (getComputedStyle(bar).position === "fixed") { setTab(b.dataset.tab); window.scrollTo(0, 0); return; }
+    const stickTop = parseFloat(getComputedStyle(bar).top) || 0;
     let above = bar.previousElementSibling; while (above && above.hidden) above = above.previousElementSibling;
     const natural = window.scrollY + above.getBoundingClientRect().bottom + parseFloat(getComputedStyle($("app")).rowGap) - stickTop;
     const stuck = window.scrollY > natural;
@@ -1333,7 +1341,7 @@
   // Équipe (responsable) : échanges acceptés qui attendent la validation, avec les alertes.
   function renderTeamSwaps() {
     const pend = (S.swaps || []).filter(s => s.pending);
-    const tb = $("tabTeam"); tb.textContent = "Équipe"; if (pend.length) tb.insertAdjacentHTML("beforeend", ` <span class="tbadge" aria-label="${pend.length} à valider">${pend.length}</span>`);
+    const tb = $("tabTeamBadge"); tb.hidden = !pend.length; tb.textContent = pend.length; tb.setAttribute("aria-label", `${pend.length} à valider`);
     $("tSwapPanel").hidden = !pend.length;
     $("tSwaps").innerHTML = pend.map(s => {
       const who = s.mode === "trade" ? `<b>${esc(s.from.name)}</b> ⇄ <b>${esc(s.to.name)}</b>` : `<b>${esc(s.from.name)}</b> → <b>${esc(s.to.name)}</b>`;
