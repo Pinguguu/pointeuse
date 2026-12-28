@@ -84,7 +84,8 @@
   const entry = ds => (S.months[ds.slice(0, 7)] || {})[ds];
   // Semaine publiée par le responsable : elle remplace le planning personnel de la semaine.
   const teamWeek = ds => S.team.weeks[ymd(monday(parse(ds)))];
-  const planFor = ds => { const tw = teamWeek(ds); return tw ? tw.days[ds] : (S.plans[ymd(monday(parse(ds)))] || {})[ds]; };
+  // Seul le planning publié par le responsable fait foi (l'ancien planning personnel n'est plus utilisé).
+  const planFor = ds => { const tw = teamWeek(ds); return tw ? tw.days[ds] : undefined; };
 
   // Alternance : une semaine de cours compte un forfait (35 h par défaut, voir Réglages), réparti du lundi
   // au vendredi. Un jour pointé ou marqué off garde ses vraies heures ; le forfait ne compte qu'une fois le jour arrivé.
@@ -511,19 +512,19 @@
     const target = +S.settings.weekly * 60;
     $("wTotal").innerHTML = `${dur(wt)} <span style="color:var(--muted)">/ ${dur(target)}</span>`;
 
-    const nm = mon, plan = S.plans[ymd(nm)] || {}, nSchool = altOn() && !!S.school[ymd(nm)];
+    const nm = mon, nSchool = altOn() && !!S.school[ymd(nm)];
     const nCp = [0, 1, 2, 3, 4, 5, 6].some(i => (entry(ymd(addDays(nm, i))) || {}).cp);
     $("nTitle").textContent = `Cette semaine · S${isoWeek(nm)}${S.team.weeks[ymd(nm)] ? " · publiée" : nSchool ? " · cours" : ""}`;
     const nPub = !!S.team.weeks[ymd(nm)];
-    if (!Object.keys(plan).length && !nSchool && !nCp && !nPub) {
-      $("nBody").innerHTML = `<p style="margin:0;color:var(--muted)">Le planning du ${fr(nm, { day: "numeric", month: "long" })} au ${fr(addDays(nm, 6), { day: "numeric", month: "long" })} n'est pas encore renseigné.</p>`;
-      $("nEdit").textContent = "Renseigner le planning"; $("nEdit").className = "btn primary";
+    if (!nSchool && !nCp && !nPub) {
+      $("nBody").innerHTML = `<p style="margin:0;color:var(--muted)">Le responsable n'a pas encore publié le planning du ${fr(nm, { day: "numeric", month: "long" })} au ${fr(addDays(nm, 6), { day: "numeric", month: "long" })}.</p>`;
+      $("nEdit").textContent = "Voir le planning"; $("nEdit").className = "btn";
     } else {
       let tot = 0; const r = [];
       for (let i = 0; i < 7; i++) { const x = addDays(nm, i), xs = ymd(x), p = workPlan(xs), cp = !!(entry(xs) || {}).cp, sc = !cp && isSchoolDay(xs), pm = cp ? cpMin() : sc ? schoolPerDay() : planned(p); tot += pm || 0;
         r.push(`<div><span class="num" style="text-transform:capitalize">${dayName(x)}</span><span class="num">${cp ? '<span class="chip cp">Congé payé</span>' : sc ? '<span class="chip school">Cours</span>' : p ? (p.off ? '<span class="chip off">Repos</span>' : planText(p)) : '<span style="color:var(--muted)">—</span>'}</span><span class="num">${pm ? dur(pm) : ""}</span></div>`); }
       $("nBody").innerHTML = `<div class="plan-mini">${r.join("")}</div><div class="ptotal"><span>Total prévu</span><span class="num">${dur(tot)}</span></div>`;
-      $("nEdit").textContent = nPub ? "Voir le planning" : "Modifier le planning"; $("nEdit").className = "btn";
+      $("nEdit").textContent = "Voir le planning"; $("nEdit").className = "btn";
     }
   }
   $("nEdit").onclick = () => { pWeek = monday(now()); pDraft = null; pSchoolDraft = null; setTab("plan"); };
@@ -756,85 +757,23 @@
   const pKey = () => ymd(pWeek);
   $("pPrev").onclick = () => { pWeek = addDays(pWeek, -7); pDraft = null; pSchoolDraft = null; render(); };
   $("pNext").onclick = () => { pWeek = addDays(pWeek, 7); pDraft = null; pSchoolDraft = null; render(); };
-  function draft() { if (!pDraft) pDraft = JSON.parse(JSON.stringify(S.plans[pKey()] || {})); return pDraft; }
-  const schoolDraft = () => altOn() && (pSchoolDraft ?? !!S.school[pKey()]);
-  $("pSchool").onchange = () => { pSchoolDraft = $("pSchool").checked; renderPlan(); };
+  $("pSchool").onchange = () => {
+    if ($("pSchool").checked) S.school[pKey()] = true; else delete S.school[pKey()];
+    persist(docName("p", pKey())); toast($("pSchool").checked ? "Semaine de cours enregistrée" : "Semaine de cours retirée"); render();
+  };
   function renderPlan() {
-    const mon = pWeek, dr = draft(), thisMon = ymd(monday(now()));
+    const mon = pWeek, thisMon = ymd(monday(now()));
     const rel = pKey() === thisMon ? " · cette semaine" : ymd(addDays(monday(now()), 7)) === pKey() ? " · semaine prochaine" : "";
     $("pTitle").textContent = `Semaine ${isoWeek(mon)}`;
     $("pRange").textContent = `Du ${fr(mon, { weekday: "long", day: "numeric", month: "long" })} au ${fr(addDays(mon, 6), { weekday: "long", day: "numeric", month: "long" })}${rel}`;
     const tw = S.team.weeks[pKey()];
-    $("pPubNote").hidden = !tw; $("pEditActions").hidden = !!tw; $("pCopy").hidden = !!tw;
-    if (tw) $("pPubNote").textContent = `Planning publié par le responsable le ${fr(new Date(tw.publishedAt), { day: "numeric", month: "long" })} à ${hm(new Date(tw.publishedAt))} : lecture seule.`;
+    $("pPubNote").hidden = !tw;
+    if (tw) $("pPubNote").textContent = `Planning publié par le responsable le ${fr(new Date(tw.publishedAt), { day: "numeric", month: "long" })} à ${hm(new Date(tw.publishedAt))}.`;
     loadPlanTeam(); renderPlanSwaps();
-    $("pTotalRow").hidden = !!tw;
-    if (tw) {
-      $("pSchoolBox").hidden = true; $("pList").innerHTML = "";
-      return;
-    }
-    const r = []; let tot = 0, sch = schoolDraft();
-    $("pSchoolBox").hidden = !altOn(); $("pSchool").checked = sch; $("pSchoolH").textContent = `${+S.settings.school || 0} h`;
-    for (let i = 0; i < 7; i++) {
-      const x = addDays(mon, i), ds = ymd(x);
-      if ((entry(ds) || {}).cp) {
-        tot += cpMin();
-        r.push(`<div class="prow school"><span class="dn">${fr(x, { weekday: "long", day: "numeric" })}</span>
-          <span class="schoolcell"><span class="chip cp">Congé payé</span></span><span class="tot num">${dur(cpMin())}</span></div>`);
-        continue;
-      }
-      if (sch && i < 5) {
-        tot += schoolPerDay();
-        r.push(`<div class="prow school"><span class="dn">${fr(x, { weekday: "long", day: "numeric" })}</span>
-          <span class="schoolcell"><span class="chip school">Cours</span></span><span class="tot num">${dur(schoolPerDay())}</span></div>`);
-        continue;
-      }
-      const p = dr[ds] || {}, pm = planned(p), cut = "start2" in p; tot += pm || 0;
-      const dis = p.off ? "disabled" : "";
-      r.push(`<div class="prow ${cut ? "cut" : ""}" data-pd="${ds}"><span class="dn">${fr(x, { weekday: "long", day: "numeric" })}</span>
-        <span class="a">${slotSelect("ps-" + ds, p.start || "", `aria-label="Début ${ds}" ${dis}`)}</span>
-        <span class="b">${slotSelect("pe-" + ds, p.end || "", `aria-label="${cut ? "Coupure" : "Fin"} ${ds}" ${dis}`)}</span>
-        <span class="checks"><label class="check"><input type="checkbox" id="po-${ds}" ${p.off ? "checked" : ""}> Repos</label>
-        <label class="check"><input type="checkbox" id="pc-${ds}" ${cut ? "checked" : ""} ${dis}> Coupure</label></span>
-        ${cut ? `<span class="a2">${slotSelect("ps2-" + ds, p.start2 || "", `aria-label="Reprise ${ds}"`)}</span>
-        <span class="b2">${slotSelect("pe2-" + ds, p.end2 || "", `aria-label="Fin ${ds}"`)}</span>` : ""}
-        <span class="tot num">${pm ? dur(pm) : ""}</span></div>`);
-    }
-    $("pList").innerHTML = r.join(""); $("pTotal").textContent = dur(tot);
-    $("pList").querySelectorAll(".prow:not(.school)").forEach(row => {
-      const ds = row.dataset.pd;
-      const upd = () => {
-        const val = id => { const el = row.querySelector(`#${id}-${ds}`); return el ? el.value : ""; };
-        const off = row.querySelector(`#po-${ds}`).checked, cut = row.querySelector(`#pc-${ds}`).checked;
-        const s = val("ps"), e = val("pe"), s2 = val("ps2"), e2 = val("pe2");
-        if (off) dr[ds] = { off: true };
-        else if (s || e || cut) dr[ds] = cut ? { start: s, end: e, start2: s2, end2: e2 } : { start: s, end: e };
-        else delete dr[ds];
-        renderPlan();
-      };
-      row.querySelectorAll("input, select").forEach(i => i.addEventListener("change", upd));
-    });
+    // Alternance : la semaine de cours se déclare ici (ou dans l'historique), enregistrée tout de suite.
+    $("pSchoolBox").hidden = !altOn(); $("pSchool").checked = altOn() && !!S.school[pKey()]; $("pSchoolH").textContent = `${+S.settings.school || 0} h`;
+    $("pList").innerHTML = tw ? "" : `<p class="hint">Le responsable n'a pas encore publié le planning de cette semaine. Il apparaîtra ici dès sa publication.</p>`;
   }
-  $("pCopy").onclick = () => {
-    const prevKey = ymd(addDays(pWeek, -7)), prev = S.plans[prevKey] || {};
-    if (!Object.keys(prev).length && !(altOn() && S.school[prevKey])) { toast("La semaine précédente n'a pas de planning."); return; }
-    pSchoolDraft = altOn() && !!S.school[prevKey]; pDraft = {}; Object.entries(prev).forEach(([ds, p]) => { pDraft[ymd(addDays(parse(ds), 7))] = { ...p }; });
-    renderPlan(); toast("Planning copié. Pensez à enregistrer.");
-  };
-  $("pClear").onclick = () => { pDraft = {}; pSchoolDraft = false; renderPlan(); };
-  $("pSave").onclick = () => {
-    const day = ds => fr(parse(ds), { weekday: "long" });
-    const sch = schoolDraft();
-    for (const [ds, p] of Object.entries(draft())) {
-      if (p.off || (entry(ds) || {}).cp || (sch && parse(ds).getDay() >= 1 && parse(ds).getDay() <= 5)) continue;
-      if (!p.start || !p.end) { toast(`Complétez le début et la fin du ${day(ds)}.`); return; }
-      if ("start2" in p && (!p.start2 || !p.end2)) { toast(`Complétez la reprise et la fin du ${day(ds)}, ou décochez « Coupure ».`); return; }
-      if (p.start2 && toMin(p.end) >= toMin(p.start) && toMin(p.start2) <= toMin(p.end)) { toast(`Le ${day(ds)}, la reprise doit être après le début de la coupure.`); return; }
-    }
-    S.plans[pKey()] = draft();
-    if (altOn()) { if (sch) S.school[pKey()] = true; else delete S.school[pKey()]; }
-    pDraft = null; pSchoolDraft = null; persist(docName("p", pKey())); toast("Planning enregistré"); render();
-  };
 
   // ---------- Congés payés : poser (ou retirer) une période ----------
   // Chaque jour de la période est listé : cochés par défaut, sauf les repos (planning ou jour off) ;

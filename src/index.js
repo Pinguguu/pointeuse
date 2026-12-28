@@ -855,7 +855,7 @@ async function widgetData(env, request, url) {
     monday: mon,
     settings: docs.settings || {},
     days: { ...((docs['m-' + mon.slice(0, 7)] || {}).days || {}), ...((docs['m-' + d.slice(0, 7)] || {}).days || {}) },
-    plan: team || plan.days || {},
+    plan: team || {}, // seul le planning publié par le responsable compte
     published: !!team,
     school: !!plan.school,
     schoolWeeks,
