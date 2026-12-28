@@ -96,6 +96,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS password_resets (
      token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
      expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)`,
+  // Clé du widget iPhone : lecture seule, une par compte (en créer une nouvelle remplace l'ancienne).
+  `CREATE TABLE IF NOT EXISTS widget_keys (
+     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+     token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL)`,
 ];
 let schemaReady = null;
 async function migrate(env) {
@@ -355,6 +359,7 @@ async function resetPassword(env, request) {
     env.DB.prepare('UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iter = ? WHERE id = ?').bind(hash, salt, PBKDF2_ITER, row.id),
     env.DB.prepare('DELETE FROM password_resets WHERE user_id = ?').bind(row.id),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.id),
+    env.DB.prepare('DELETE FROM widget_keys WHERE user_id = ?').bind(row.id),
     env.DB.prepare('DELETE FROM attempts WHERE key = ?').bind('u:' + row.username),
   ]);
   const cookie = await startSession(env, request, row.id);
@@ -369,6 +374,7 @@ async function deleteAccount(env, request) {
     env.DB.prepare('DELETE FROM docs WHERE user_id = ?').bind(user.id),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
     env.DB.prepare('DELETE FROM password_resets WHERE user_id = ?').bind(user.id),
+    env.DB.prepare('DELETE FROM widget_keys WHERE user_id = ?').bind(user.id),
     env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
   ]);
   const secure = new URL(request.url).protocol === 'https:';
@@ -579,6 +585,59 @@ async function myTeamWeeks(env, user) {
   return { manager: isManager(env, user.username), weeks };
 }
 
+/* ---------- widget iPhone (Scriptable) ---------- */
+async function widgetKeyInfo(env, request) {
+  const user = await requireUser(env, request);
+  const row = await env.DB.prepare('SELECT created_at FROM widget_keys WHERE user_id = ?').bind(user.id).first();
+  return json({ createdAt: row ? row.created_at : null });
+}
+async function newWidgetKey(env, request) {
+  const user = await requireUser(env, request);
+  const key = 'pw_' + randomToken(24);
+  await env.DB.prepare('INSERT INTO widget_keys (user_id, token_hash, created_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET token_hash = excluded.token_hash, created_at = excluded.created_at')
+    .bind(user.id, await sha256(key), Math.floor(Date.now() / 1000)).run();
+  return json({ key });
+}
+async function deleteWidgetKey(env, request) {
+  const user = await requireUser(env, request);
+  await env.DB.prepare('DELETE FROM widget_keys WHERE user_id = ?').bind(user.id).run();
+  return json({ ok: true });
+}
+// Données du jour et de la semaine pour le widget : ?d=AAAA-MM-JJ (date du téléphone).
+async function widgetData(env, request, url) {
+  const m = /^Bearer (pw_[A-Za-z0-9_-]{20,60})$/.exec(request.headers.get('Authorization') || '');
+  const row = m ? await env.DB.prepare('SELECT user_id FROM widget_keys WHERE token_hash = ?').bind(await sha256(m[1])).first() : null;
+  if (!row) throw new HttpError(401, 'Clé du widget invalide : créez-en une nouvelle dans Réglages.');
+  const d = url.searchParams.get('d') || '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new HttpError(400, 'Date invalide.');
+  const day = new Date(d + 'T12:00:00Z');
+  if (isNaN(day)) throw new HttpError(400, 'Date invalide.');
+  day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7);
+  const mon = day.toISOString().slice(0, 10);
+  const ids = ['settings', 'm-' + d.slice(0, 7), 'm-' + mon.slice(0, 7), 'p-' + mon];
+  const { results } = await env.DB.prepare('SELECT id, data FROM docs WHERE user_id = ? AND id IN (?, ?, ?, ?)').bind(row.user_id, ...ids).all();
+  const docs = {};
+  for (const r of results) docs[r.id] = parseJson(r.data);
+  const tw = await env.DB.prepare('SELECT published FROM team_weeks WHERE week = ? AND published IS NOT NULL').bind(mon).first();
+  const team = tw ? (((parseJson(tw.published) || {}).rows || {})[row.user_id] || {}) : null;
+  const plan = docs['p-' + mon] || {};
+  // Semaines de cours du mois (alternance) : nécessaires au total du mois.
+  const first = new Date(d.slice(0, 7) + '-01T12:00:00Z');
+  first.setUTCDate(first.getUTCDate() - 6);
+  const { results: pw } = await env.DB.prepare("SELECT id, data FROM docs WHERE user_id = ? AND id >= ? AND id <= ?")
+    .bind(row.user_id, 'p-' + first.toISOString().slice(0, 10), 'p-' + d.slice(0, 7) + '-31').all();
+  const schoolWeeks = pw.filter((r) => (parseJson(r.data) || {}).school).map((r) => r.id.slice(2));
+  return json({
+    monday: mon,
+    settings: docs.settings || {},
+    days: { ...((docs['m-' + mon.slice(0, 7)] || {}).days || {}), ...((docs['m-' + d.slice(0, 7)] || {}).days || {}) },
+    plan: team || plan.days || {},
+    published: !!team,
+    school: !!plan.school,
+    schoolWeeks,
+  });
+}
+
 /* ---------- routage ---------- */
 function checkOrigin(request) {
   const m = request.method;
@@ -603,6 +662,10 @@ async function route(request, env, ctx) {
   if (path === '/api/forgot' && method === 'POST') return forgotPassword(env, request, ctx);
   if (path === '/api/reset' && method === 'POST') return resetPassword(env, request);
   if (path === '/api/docs' && method === 'GET') return listDocs(env, request);
+  if (path === '/api/widget' && method === 'GET') return widgetData(env, request, url);
+  if (path === '/api/widget-key' && method === 'GET') return widgetKeyInfo(env, request);
+  if (path === '/api/widget-key' && method === 'POST') return newWidgetKey(env, request);
+  if (path === '/api/widget-key' && method === 'DELETE') return deleteWidgetKey(env, request);
   const m = /^\/api\/docs\/([^/]+)$/.exec(path);
   if (m && method === 'PUT') return putDoc(env, request, m[1]);
   if (path === '/api/team-members' && method === 'PUT') return putTeamMembers(env, request);

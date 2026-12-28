@@ -104,12 +104,15 @@
     return hasEntry(e) ? worked(e, live) : schoolCounts(ds) ? schoolPerDay() : null;
   }
   const workPlan = ds => isSchoolDay(ds) ? null : planFor(ds); // planning de travail, sans les jours de cours
+  // Jour off : marqué off, ou jour passé laissé vide (hors jours de cours).
+  const isOff = ds => { const e = entry(ds); return !!(e && e.off) || (ds < ymd(now()) && !hasEntry(e) && !isSchoolDay(ds)); };
 
   // ---------- Stockage (serveur, avec copie sur l'appareil) ----------
   // Chaque document (un mois, une semaine de planning, les réglages) est envoyé au serveur.
   // Tant qu'un envoi n'a pas abouti (réseau coupé en cuisine, par exemple), il reste dans le
   // navigateur et repart dès que la connexion revient.
   let me = null, account = null, offline = false, pending = {};
+  let wk = null, wkTpl = null; // widget iPhone : { createdAt } une fois chargé
   function docName(kind, key) { return kind === "m" ? "m-" + key : kind === "p" ? "p-" + key : "settings"; }
   function applyDoc(id, data) {
     if (id === "settings") S.settings = { ...DEFAULTS, ...(data || {}) };
@@ -235,6 +238,7 @@
   }
   function showAuth(invite, msg, card = "login") {
     inviteRequired = !!invite;
+    wk = null; $("wkBox").hidden = true; $("wkScript").value = "";
     $("badge").hidden = true; $("app").hidden = true; $("auth").hidden = false;
     setAuthMode(authMode); showCard(card);
     if (msg) { $("auErr").textContent = msg; $("auErr").hidden = false; }
@@ -448,7 +452,7 @@
     let tot = 0, work = 0, n = 0, off = 0, school = 0, cp = 0, plan = 0, real = 0;
     for (let i = 1; i <= last; i++) {
       const ds = `${key}-${pad(i)}`, e = entry(ds);
-      if (e && e.off) off++;
+      if (isOff(ds)) off++;
       if (e && e.cp) { if (cpCounts(ds)) { tot += cpMin(); cp++; } continue; }
       if (hasEntry(e)) { const w = worked(e); if (w != null) { tot += w; work += w; n++; } }
       else if (schoolCounts(ds)) { tot += schoolPerDay(); school++; }
@@ -477,8 +481,15 @@
     $("mAvg").textContent = st.n ? dur(st.work / st.n) : "—";
     $("mSchoolBox").hidden = !st.school; $("mSchool").textContent = st.school;
     $("mCpBox").hidden = !st.cp; $("mCp").textContent = st.cp;
-    const dl = st.real - st.plan; $("mDelta").textContent = st.plan ? (dl >= 0 ? "+" : "") + dur(dl) : "—";
-    $("mDelta").className = "v " + (st.plan ? (dl >= 0 ? "delta-pos" : "delta-neg") : "");
+    // Écart au contrat : heures comptées du mois − heures du contrat (Réglages) au prorata des jours écoulés.
+    // Aujourd'hui compte seulement une fois la journée terminée (sinon l'écart plongerait pendant le service).
+    const te = entry(ds), todayDone = hasEntry(te) && !openShift(te);
+    const elapsed = d.getDate() - (todayDone ? 0 : 1), contract = (+S.settings.weekly || 0) * 60 * elapsed / 7;
+    const counted = st.tot - (todayDone ? 0 : (dayWorked(ds) || 0));
+    const dl = counted - contract, hasC = +S.settings.weekly > 0 && elapsed > 0;
+    $("mDelta").textContent = hasC ? (dl >= 0 ? "+" : "") + dur(dl) : "—";
+    $("mDelta").className = "v " + (hasC ? (dl >= 0 ? "delta-pos" : "delta-neg") : "");
+    $("mDelta").title = hasC ? `${dur(counted)} comptées pour ${dur(contract)} au contrat (${S.settings.weekly} h / semaine, ${elapsed} jour${elapsed > 1 ? "s" : ""})` : "";
 
     const mon = monday(d); let wt = 0; const rows = [];
     let max = 600;
@@ -487,8 +498,8 @@
       const x = addDays(mon, i), xs = ymd(x), ex = entry(xs), wm = dayWorked(xs, xs === ds), pm = planned(workPlan(xs));
       const sc = !hasEntry(ex) && isSchoolDay(xs), cp = !!(ex && ex.cp);
       wt += wm || 0;
-      rows.push(`<div class="wb ${ex && ex.off ? "off" : ""} ${xs === ds ? "today" : ""}">
-        <div class="h">${wm ? dur(wm).replace(" h ", "h") : ex && ex.off ? "off" : cp ? "congé" : sc ? "cours" : ""}</div>
+      rows.push(`<div class="wb ${isOff(xs) ? "off" : ""} ${xs === ds ? "today" : ""}">
+        <div class="h">${wm ? dur(wm).replace(" h ", "h") : isOff(xs) ? "off" : cp ? "congé" : sc ? "cours" : ""}</div>
         <div class="track">${wm ? `<div class="fill ${cp ? "cp" : sc ? "school" : ""}" style="height:${(wm / max) * 100}%"></div>` : ""}${pm ? `<div class="plan" style="bottom:${(pm / max) * 100}%"></div>` : ""}</div>
         <div class="d">${fr(x, { weekday: "short" }).replace(".", "")}</div></div>`);
     }
@@ -523,7 +534,7 @@
   function statusChip(e, ds) {
     if (e && e.cp) return '<span class="chip cp">Congé</span>';
     if (!hasEntry(e) && isSchoolDay(ds)) return '<span class="chip school">Cours</span>';
-    if (e && e.off) return '<span class="chip off">Off</span>';
+    if (isOff(ds)) return '<span class="chip off">Off</span>';
     if (openShift(e)) return ds === ymd(now()) ? '<span class="chip open">En poste</span>' : '<span class="chip miss">Départ ?</span>';
     if (e && e.in) return '<span class="chip in">Pointé</span>';
     return "";
@@ -633,9 +644,9 @@
     const rows = []; let total = 0, work = 0, wk = 0, nDays = 0, nOff = 0, nSchool = 0, nCp = 0;
     for (let i = 1; i <= lastDay; i++) {
       const d = new Date(y, m - 1, i), ds = ymd(d), e = entry(ds), w = dayWorked(ds), sc = schoolCounts(ds);
-      total += w || 0; wk += w || 0; if (e && e.off) nOff++;
+      total += w || 0; wk += w || 0; if (isOff(ds)) nOff++;
       if (e && e.cp) { if (w != null) nCp++; } else if (sc) nSchool++; else if (w != null) { nDays++; work += w; }
-      rows.push({ kind: "day", d, e, w, sc });
+      rows.push({ kind: "day", d, e, w, sc, off: isOff(ds) });
       if (d.getDay() === 0 || i === lastDay) { rows.push({ kind: "week", n: isoWeek(d), w: wk }); wk = 0; }
     }
     const W = 720, P = 36, RH = 36, WH = 34, HEAD = 168, TH = 34, FOOT = 150;
@@ -672,14 +683,14 @@
         text(dur(r.w), xW - 10, yy + WH / 2, `600 15px ${RF.mono}`, RC.ink, "right");
         yy += WH; continue;
       }
-      const { d, e, w, sc } = r, we = d.getDay() === 0 || d.getDay() === 6, mid = yy + RH / 2;
+      const { d, e, w, sc, off } = r, we = d.getDay() === 0 || d.getDay() === 6, mid = yy + RH / 2;
       text(dayName(d).replace(/^./, s => s.toUpperCase()), P, mid, `${we ? 400 : 500} 15px ${RF.body}`, we ? RC.muted : RC.ink);
       // Congé ou jour off : libellé en couleur, puis la note éventuelle juste après.
-      const label = e && e.cp ? ["Congé", RC.cp] : e && e.off ? ["Jour off", RC.off] : null;
+      const label = e && e.cp ? ["Congé", RC.cp] : off ? ["Jour off", RC.off] : null;
       if (label) {
         c.font = `600 15px ${RF.body}`; const lw = c.measureText(label[0]).width;
         text(label[0], xT, mid, c.font, label[1]);
-        if (e.note) { c.font = `400 13px ${RF.body}`; text(fit(e.note, xW - 90 - xT - lw - 14), xT + lw + 14, mid, c.font, RC.muted); }
+        if (e && e.note) { c.font = `400 13px ${RF.body}`; text(fit(e.note, xW - 90 - xT - lw - 14), xT + lw + 14, mid, c.font, RC.muted); }
       }
       else if (sc) text("Cours (alternance)", xT, mid, `600 15px ${RF.body}`, RC.school);
       else if (e && e.in) {
@@ -1253,7 +1264,45 @@
     if (document.activeElement?.id !== "sSchool") $("sSchool").value = S.settings.school ?? 35;
     if (document.activeElement?.id !== "sCp") $("sCp").value = S.settings.cp ?? 7;
     if (!setTouched) { $("sAlt").checked = altOn(); $("sSchoolF").hidden = !altOn(); }
+    if (me) loadWidget();
   }
+  // ---------- Widget iPhone (Scriptable) ----------
+  function renderWidget() {
+    if (!wk) { $("wkState").textContent = ""; return; }
+    const on = !!wk.createdAt;
+    $("wkState").textContent = on ? `Widget activé le ${fr(new Date(wk.createdAt * 1000), { day: "numeric", month: "long", year: "numeric" })}.` : "Aucun widget pour l'instant.";
+    $("wkNew").textContent = on ? "Créer un nouveau widget" : "Créer mon widget";
+    $("wkNew").className = on ? "btn" : "btn primary";
+    $("wkDel").hidden = !on;
+  }
+  async function loadWidget() {
+    if (wk) return;
+    try { wk = await api("GET", "/api/widget-key"); renderWidget(); } catch {}
+  }
+  $("wkNew").onclick = async () => {
+    if (wk && wk.createdAt && !confirm("Créer un nouveau widget ? L'ancien script ne fonctionnera plus : il faudra le remplacer dans Scriptable.")) return;
+    $("wkNew").disabled = true;
+    try {
+      if (!wkTpl) { const r = await fetch("/widget/pointeuse-widget.js", { cache: "no-store" }); if (!r.ok) throw { message: "Script introuvable. Réessayez." }; wkTpl = await r.text(); }
+      const { key } = await api("POST", "/api/widget-key");
+      $("wkScript").value = wkTpl.replace('"__URL__"', JSON.stringify(location.origin)).replace('"__KEY__"', JSON.stringify(key));
+      $("wkBox").hidden = false;
+      wk = { createdAt: Math.floor(Date.now() / 1000) }; renderWidget();
+      $("wkBox").scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (e) { toast(e.message || "Impossible de créer le widget."); }
+    $("wkNew").disabled = false;
+  };
+  $("wkCopy").onclick = async () => {
+    const ta = $("wkScript");
+    try { await navigator.clipboard.writeText(ta.value); toast("Script copié : collez-le dans Scriptable"); }
+    catch { ta.focus(); ta.select(); ta.setSelectionRange(0, ta.value.length); toast(document.execCommand("copy") ? "Script copié : collez-le dans Scriptable" : "Sélectionnez le texte et copiez-le"); }
+  };
+  $("wkDel").onclick = async () => {
+    if (!confirm("Désactiver le widget ? Il affichera une erreur jusqu'à ce que vous en créiez un nouveau.")) return;
+    try { await api("DELETE", "/api/widget-key"); wk = { createdAt: null }; $("wkBox").hidden = true; $("wkScript").value = ""; renderWidget(); toast("Widget désactivé"); }
+    catch (e) { toast(e.message); }
+  };
+
   let setTouched = false;
   $("sAlt").onchange = () => { setTouched = true; $("sSchoolF").hidden = !$("sAlt").checked; };
   $("sSave").onclick = () => {

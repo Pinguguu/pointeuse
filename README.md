@@ -81,6 +81,12 @@ npx wrangler secret put INVITE_CODE
 npx wrangler deploy
 ```
 
+## Widget iPhone
+
+Chacun peut afficher sa journée et ses heures de la semaine sur l'écran d'accueil ou l'écran verrouillé, avec l'app gratuite **Scriptable** : Réglages → **Widget iPhone** → « Créer mon widget », puis suivre les étapes affichées (copier le script, le coller dans Scriptable, ajouter le widget).
+
+Le script (`public/widget/pointeuse-widget.js`) contient une clé personnelle en **lecture seule** (table `widget_keys`, seul son hachage est gardé). Elle ne sert qu'à `GET /api/widget`. Créer un nouveau widget remplace la clé ; « Désactiver le widget », la réinitialisation du mot de passe et la suppression du compte la révoquent.
+
 ## Mot de passe oublié
 
 Normalement, chacun passe par **Mot de passe oublié ?** sur l'écran de connexion (voir l'étape 4). Si l'envoi d'e-mails n'est pas configuré, ou si la personne n'a pas d'adresse enregistrée, la personne qui gère le site peut réinitialiser le mot de passe à la main :
