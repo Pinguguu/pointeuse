@@ -753,7 +753,7 @@
   };
 
   // ---------- Planning ----------
-  let pWeek = addDays(monday(now()), 7), pDraft = null, pSchoolDraft = null;
+  let pWeek = monday(now()), pDraft = null, pSchoolDraft = null;
   const pKey = () => ymd(pWeek);
   $("pPrev").onclick = () => { pWeek = addDays(pWeek, -7); pDraft = null; pSchoolDraft = null; render(); };
   $("pNext").onclick = () => { pWeek = addDays(pWeek, 7); pDraft = null; pSchoolDraft = null; render(); };
