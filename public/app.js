@@ -972,9 +972,10 @@
 
   // Onglet Équipe : la même frise, en version modifiable. Chaque jour liste tout le monde ; une ligne
   // se touche pour choisir les horaires (vide : « + », repos et congé écrits dans la ligne).
-  function teamEditHtml(t, rows) {
+  // only : une seule journée (vue agrandie), avec l'échelle des heures resserrée sur ce jour.
+  function teamEditHtml(t, rows, only) {
     if (!t.members.length) return `<p class="hint">Personne dans l'équipe pour l'instant : touchez « Membres ».</p>`;
-    const tl = timeline(t, rows), span = tl.hi - tl.lo, at = x => ((x - tl.lo) / span) * 100;
+    const tl = timeline(only ? { ...t, days: [only] } : t, rows), span = tl.hi - tl.lo, at = x => ((x - tl.lo) / span) * 100;
     const marks = []; for (let x = tl.lo; x <= tl.hi; x += 2) marks.push(x);
     const axis = marks.map((x, i) => `<span class="${i % 2 ? "odd" : ""}" style="left:${at(x)}%">${x % 24}h</span>`).join("");
     const hfmt = m => dur(m).replace(" h ", "h").replace("h00", "h");
@@ -994,10 +995,13 @@
         return `<button type="button" class="tl-row tl-edit" style="--c:${p.c};--on:${p.on}" data-u="${esc(p.id)}" data-d="${d.ds}" aria-label="${esc(p.name)}, ${day} : ${what}">
           <span class="tl-n"><i></i>${nameHtml(p.name)}</span><span class="tl-track" style="--cols:${span}">${inner}</span><span class="tl-t">${it && it.segs ? hfmt(it.min) : ""}</span></button>`;
       }).join("");
-      return `<section class="tl-day"><div class="tl-dh"><h3>${fr(parse(d.ds), { weekday: "long" })}</h3><span class="tl-date">${fr(parse(d.ds), { day: "numeric", month: "short" })}</span><span class="tl-count">${working} en service</span></div>
+      const head = `<h3>${fr(parse(d.ds), { weekday: "long" })}</h3><span class="tl-date">${fr(parse(d.ds), { day: "numeric", month: "short" })}</span><span class="tl-count">${working} en service</span>`;
+      return `<section class="tl-day">${only ? `<div class="tl-dh">${head}</div>`
+        : `<button type="button" class="tl-dh tl-zoom" data-zoom="${d.ds}" aria-label="Agrandir ${fr(parse(d.ds), { weekday: "long", day: "numeric" })}">${head}<span class="tl-zi" aria-hidden="true">⤢</span></button>`}
         <div class="tl-axis"><span></span><div class="tl-scale">${axis}</div><span></span></div>${rowsHtml}</section>`;
     }).join("");
     const legend = tl.people.map(p => `<span class="tl-who" style="--c:${p.c}"><i></i>${esc(p.name)} <b>${hfmt(p.total)}</b></span>`).join("");
+    if (only) return `<div class="tl tl-editor tl-focus">${days}</div>`;
     return `<div class="tl tl-editor"><div class="tl-legend">${legend}</div><div class="tl-days">${days}</div></div>`;
   }
 
@@ -1125,6 +1129,8 @@
     if (!tData || tData.days[0] !== ymd(tWeek)) return;
     $("tGrid").innerHTML = teamEditHtml(tData, tDraft.rows); fitBars($("tGrid"));
     $("tGrid").querySelectorAll("button[data-u]").forEach(b => b.onclick = () => openCell(b.dataset.u, b.dataset.d, b));
+    $("tGrid").querySelectorAll("button[data-zoom]").forEach(b => b.onclick = () => openFocus(b.dataset.zoom));
+    renderFocus();
     const at = tData.publishedAt ? fr(new Date(tData.publishedAt), { day: "numeric", month: "long" }) + " à " + hm(new Date(tData.publishedAt)) : "";
     const empty = !Object.keys(tDraft.rows || {}).length;
     const same = tData.published && sameRows(tDraft, tData.published);
@@ -1139,6 +1145,38 @@
     catch (e) { toast(e.message); }
     renderTeam();
   }
+  // Vue agrandie : une seule journée en plein écran, toujours modifiable.
+  let tFocus = null, tFocusOpener = null;
+  function openFocus(ds) {
+    tFocusOpener = document.activeElement; tFocus = ds;
+    $("tFocus").hidden = false; document.body.classList.add("sheet-open");
+    renderFocus(); $("tfClose").focus();
+  }
+  function closeFocus() {
+    tFocus = null; $("tFocus").hidden = true; document.body.classList.remove("sheet-open");
+    const z = $("tGrid").querySelector(`[data-zoom="${tFocusOpener && tFocusOpener.dataset ? tFocusOpener.dataset.zoom : ""}"]`);
+    (z || $("tGrid")).focus?.();
+  }
+  function renderFocus() {
+    if (!tFocus || $("tFocus").hidden || !tData) return;
+    const i = tData.days.indexOf(tFocus);
+    if (i < 0) { closeFocus(); return; }
+    $("tfTitle").textContent = fr(parse(tFocus), { weekday: "long", day: "numeric", month: "long" });
+    $("tfPrev").disabled = i === 0; $("tfNext").disabled = i === tData.days.length - 1;
+    $("tfGrid").innerHTML = teamEditHtml(tData, tDraft.rows, tFocus); fitBars($("tfGrid"));
+    $("tfGrid").querySelectorAll("button[data-u]").forEach(b => b.onclick = () => openCell(b.dataset.u, b.dataset.d, b));
+  }
+  const stepFocus = n => { const i = tData.days.indexOf(tFocus) + n; if (i >= 0 && i < tData.days.length) { tFocus = tData.days[i]; renderFocus(); } };
+  $("tfClose").onclick = closeFocus;
+  $("tfPrev").onclick = () => stepFocus(-1);
+  $("tfNext").onclick = () => stepFocus(1);
+  // Balayer vers la gauche ou la droite : jour suivant ou précédent.
+  let tfX = null;
+  $("tfGrid").addEventListener("touchstart", ev => { tfX = ev.touches.length === 1 ? [ev.touches[0].clientX, ev.touches[0].clientY] : null; }, { passive: true });
+  $("tfGrid").addEventListener("touchend", ev => {
+    if (!tfX) return; const t = ev.changedTouches[0], dx = t.clientX - tfX[0], dy = t.clientY - tfX[1]; tfX = null;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) stepFocus(dx < 0 ? 1 : -1);
+  });
   $("tPrev").onclick = () => { tWeek = addDays(tWeek, -7); loadTeam(); };
   $("tNext").onclick = () => { tWeek = addDays(tWeek, 7); loadTeam(); };
   $("tPublish").onclick = async () => {
@@ -1224,7 +1262,11 @@
   };
   document.addEventListener("keydown", ev => {
     if (ev.key !== "Escape") return;
-    if (!$("tcSheet").hidden) closeCell(); else if (!$("tmSheet").hidden) closeMembers();
+    if (!$("tcSheet").hidden) closeCell(); else if (!$("tmSheet").hidden) closeMembers(); else if (!$("tFocus").hidden) closeFocus();
+  });
+  document.addEventListener("keydown", ev => {
+    if ($("tFocus").hidden || !$("tcSheet").hidden || !$("tmSheet").hidden) return;
+    if (ev.key === "ArrowLeft") stepFocus(-1); else if (ev.key === "ArrowRight") stepFocus(1);
   });
 
   // --- Lecture seule (Planning) : la semaine publiée pour toute l'équipe ---
