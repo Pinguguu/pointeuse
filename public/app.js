@@ -556,67 +556,77 @@
     }
     return { tot, work, n, off, school, cp, plan, real };
   }
+  // ---------- Tableau de bord : la semaine en frise (prévu en pointillés, pointé en vert), puis 3 chiffres ----------
+  const hShort = t => t.endsWith(":00") ? String(+t.slice(0, 2)) : `${+t.slice(0, 2)}h${t.slice(3)}`;
+  const dwLabel = (a, b) => `${hShort(a)}–${b ? hShort(b) : "…"}`;
   function renderDash() {
-    const d = now(), ds = ymd(d), e = entry(ds) || {}, p = workPlan(ds), schoolToday = !hasEntry(e) && isSchoolDay(ds);
-    $("tIn").textContent = e.in || "—"; $("tOut").textContent = (e.in2 ? e.out2 : e.out) || "—";
-    const w = dayWorked(ds, true);
-    $("tWork").textContent = e.off ? "Off" : dur(w);
-    const cpToday = !!e.cp;
-    // En coupure : premier service terminé, reprise prévue au planning mais pas encore pointée.
-    const inCut = e.in && e.out && !e.in2 && p && p.start2 && hm(d) < p.end2;
-    $("todayChip").innerHTML = cpToday ? '<span class="chip cp">Congé payé</span>' : e.off ? '<span class="chip off">Jour off</span>' : openShift(e) ? '<span class="chip open">En poste</span>' : inCut ? '<span class="chip open">En coupure</span>' : schoolToday ? '<span class="chip school">Cours</span>' : e.in ? '<span class="chip in">Terminée</span>' : '<span class="chip miss">Pas pointé</span>';
-    const cut = e.in2 ? `Coupure ${e.out} – ${e.in2} · ` : "";
-    $("tPlan").textContent = cpToday ? `Congé payé : ${dur(cpMin())} comptées aujourd'hui.` : schoolToday ? `Semaine de cours : ${dur(schoolPerDay())} comptées aujourd'hui.` : cut + (p ? (p.off ? "Prévu : repos" : `Prévu : ${planText(p)} (${dur(planned(p))})`) : "Pas de planning pour aujourd'hui.");
+    const d = now(), ds = ymd(d), mon = monday(d), nowT = hm(d);
+    // Créneaux de chaque jour : ce qui est pointé, puis ce qui reste prévu (services pas encore commencés).
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const x = addDays(mon, i), xs = ymd(x), e = entry(xs) || {}, wp = workPlan(xs), p = wp && !wp.off ? wp : null;
+      const real = e.off || e.cp ? [] : segs(e).map(([a, b]) => ({ a, b: b || (xs === ds ? nowT : null), open: !b, k: "r" }));
+      const plan = p ? [[p.start, p.end], [p.start2, p.end2]].filter(([a, b]) => a && b) : [];
+      const todo = xs > ds ? plan : xs === ds ? plan.slice(real.length) : [];
+      days.push({ x, xs, e, wp, segs: [...real.filter(s => s.b), ...todo.map(([a, b]) => ({ a, b, k: "p" }))], });
+    }
+    // Plage horaire affichée : 10 h – 23 h, élargie si un service déborde.
+    let lo = 600, hi = 1380;
+    days.forEach(dy => dy.segs.forEach(s => { const a = toMin(s.a); let b = toMin(s.b); if (b <= a) b += 1440; lo = Math.min(lo, Math.floor(a / 60) * 60); hi = Math.max(hi, Math.ceil(b / 60) * 60); }));
+    hi = Math.min(hi, lo + 1440);
+    const pos = t => Math.max(0, Math.min(100, (t - lo) / (hi - lo) * 100));
+    $("dwRows").innerHTML = days.map(dy => {
+      const { x, xs, e, wp } = dy, today = xs === ds;
+      let inner = dy.segs.map(s => {
+        const a = toMin(s.a); let b = toMin(s.b); if (b <= a) b += 1440;
+        const l = pos(a), w = pos(b) - l, txt = dwLabel(s.a, s.open ? null : s.b);
+        return `<div class="dw-seg ${s.k}${s.open ? " open" : ""}" style="left:${l}%;width:${w}%" title="${s.k === "p" ? "Prévu" : "Pointé"} : ${txt}">${w > 11 ? txt : ""}</div>`;
+      }).join("");
+      if (!dy.segs.length) {
+        const t = e.cp ? ["cp", "Congé payé"] : !hasEntry(e) && isSchoolDay(xs) ? ["school", "Cours"] : wp && wp.off ? ["off", "Repos"] : isOff(xs) ? ["off", "Off"] : null;
+        if (t) inner = `<span class="dw-txt ${t[0]}">${t[1]}</span>`;
+      }
+      if (today) { const n = toMin(nowT) < lo ? toMin(nowT) + 1440 : toMin(nowT); if (n >= lo && n <= hi) inner += `<div class="dw-now" style="left:${pos(n)}%" title="Maintenant"></div>`; }
+      return `<div class="dw-row${today ? " today" : ""}"><span class="dw-d">${fr(x, { weekday: "short" }).replace(".", "")}</span><div class="dw-tr">${inner}</div></div>`;
+    }).join("");
+    const ticks = []; const step = (hi - lo) > 900 ? 300 : 240;
+    for (let t = lo; t <= hi; t += step) ticks.push(`<span style="left:${pos(t)}%">${(t / 60) % 24}h</span>`);
+    $("dwAxis").innerHTML = ticks.join("");
+    $("dwTitle").textContent = `Semaine ${isoWeek(d)}`;
+    $("dwRange").textContent = `${fr(mon, { day: "numeric", month: "short" })} – ${fr(addDays(mon, 6), { day: "numeric", month: "short" })}`.replace(/\./g, "");
+    const pub = !!S.team.weeks[ymd(mon)];
+    $("dwNote").hidden = pub;
+    $("dwNote").textContent = pub ? "" : "Le responsable n'a pas encore publié le planning de cette semaine.";
 
-    const key = ym(d), st = monthStats(key);
-    $("mTitle").textContent = fr(d, { month: "long", year: "numeric" }).replace(/^./, c => c.toUpperCase());
-    $("mTotal").textContent = dur(st.tot); $("mDays").textContent = st.n; $("mOff").textContent = st.off;
-    $("mAvg").textContent = st.n ? dur(st.work / st.n) : "—";
-    $("mSchoolBox").hidden = !st.school; $("mSchool").textContent = st.school;
-    $("mCpBox").hidden = !st.cp; $("mCp").textContent = st.cp;
+    // Trois chiffres : semaine, mois, écart au contrat.
+    let wt = 0; days.forEach(dy => wt += dayWorked(dy.xs, dy.xs === ds) || 0);
+    $("dsWeek").textContent = dur(wt).replace(" h ", "h");
+    $("dsWeekT").textContent = +S.settings.weekly ? `/ ${S.settings.weekly}h` : "";
+    const st = monthStats(ym(d));
+    $("dsMonthL").textContent = fr(d, { month: "long" }).replace(/^./, c => c.toUpperCase());
+    $("dsMonth").textContent = dur(st.tot).replace(" h ", "h");
+    $("dsMonthD").textContent = `${st.n} jour${st.n > 1 ? "s" : ""}${st.off ? ` · ${st.off} off` : ""}`;
+    $("dsMonthD").title = [`${st.n} jours travaillés`, `${st.off} jours off`, st.cp ? `${st.cp} congés payés` : "", st.school ? `${st.school} jours de cours` : "", st.n ? `moyenne ${dur(st.work / st.n)} / jour` : ""].filter(Boolean).join(" · ");
     // Écart au contrat : heures comptées du mois − heures du contrat (Réglages) au prorata des jours écoulés.
     // Aujourd'hui compte seulement une fois la journée terminée (sinon l'écart plongerait pendant le service).
     const te = entry(ds), todayDone = hasEntry(te) && !openShift(te);
     const elapsed = d.getDate() - (todayDone ? 0 : 1), contract = (+S.settings.weekly || 0) * 60 * elapsed / 7;
     const counted = st.tot - (todayDone ? 0 : (dayWorked(ds) || 0));
     const dl = counted - contract, hasC = +S.settings.weekly > 0 && elapsed > 0;
-    $("mDelta").textContent = hasC ? (dl >= 0 ? "+" : "") + dur(dl) : "—";
-    $("mDelta").className = "v " + (hasC ? (dl >= 0 ? "delta-pos" : "delta-neg") : "");
+    $("mDelta").textContent = hasC ? (dl >= 0 ? "+" : "") + dur(dl).replace(" h ", "h") : "—";
+    $("mDelta").className = hasC ? (dl >= 0 ? "delta-pos" : "delta-neg") : "";
     $("mDelta").title = hasC ? `${dur(counted)} comptées pour ${dur(contract)} au contrat (${S.settings.weekly} h / semaine, ${elapsed} jour${elapsed > 1 ? "s" : ""})` : "";
 
-    const mon = monday(d); let wt = 0; const rows = [];
-    let max = 600;
-    for (let i = 0; i < 7; i++) { const x = ymd(addDays(mon, i)); max = Math.max(max, dayWorked(x, x === ds) || 0, planned(workPlan(x)) || 0); }
-    for (let i = 0; i < 7; i++) {
-      const x = addDays(mon, i), xs = ymd(x), ex = entry(xs), wm = dayWorked(xs, xs === ds), pm = planned(workPlan(xs));
-      const sc = !hasEntry(ex) && isSchoolDay(xs), cp = !!(ex && ex.cp);
-      wt += wm || 0;
-      rows.push(`<div class="wb ${isOff(xs) ? "off" : ""} ${xs === ds ? "today" : ""}">
-        <div class="h">${wm ? dur(wm).replace(" h ", "h") : isOff(xs) ? "off" : cp ? "congé" : sc ? "cours" : ""}</div>
-        <div class="track">${wm ? `<div class="fill ${cp ? "cp" : sc ? "school" : ""}" style="height:${(wm / max) * 100}%"></div>` : ""}${pm ? `<div class="plan" style="bottom:${(pm / max) * 100}%"></div>` : ""}</div>
-        <div class="d">${fr(x, { weekday: "short" }).replace(".", "")}</div></div>`);
+    // Prochain service : le prochain créneau prévu pas encore commencé, sur les 14 prochains jours.
+    let next = "";
+    for (let i = 0; i < 14 && !next; i++) {
+      const x = addDays(d, i), xs = ymd(x), wp = workPlan(xs); if (!wp || wp.off) continue;
+      const e = entry(xs) || {}; if (e.off || e.cp) continue;
+      const done = segs(e).length;
+      const cand = [wp.start, wp.start2].filter(Boolean).filter((t, j) => i > 0 || (j >= done && t > nowT));
+      if (cand.length) next = `${i === 0 ? "aujourd'hui" : i === 1 ? "demain" : fr(x, { weekday: "short", day: "numeric" }).replace(".", "")} ${cand[0]}`;
     }
-    $("wBars").innerHTML = rows.join("");
-    $("legSchool").hidden = !(altOn() && S.school[ymd(mon)]);
-    $("legCp").hidden = ![0, 1, 2, 3, 4, 5, 6].some(i => (entry(ymd(addDays(mon, i))) || {}).cp);
-    $("wTitle").textContent = `Semaine ${isoWeek(d)}`;
-    const target = +S.settings.weekly * 60;
-    $("wTotal").innerHTML = `${dur(wt)} <span style="color:var(--muted)">/ ${dur(target)}</span>`;
-
-    const nm = mon, nSchool = altOn() && !!S.school[ymd(nm)];
-    const nCp = [0, 1, 2, 3, 4, 5, 6].some(i => (entry(ymd(addDays(nm, i))) || {}).cp);
-    $("nTitle").textContent = `Cette semaine · S${isoWeek(nm)}${S.team.weeks[ymd(nm)] ? " · publiée" : nSchool ? " · cours" : ""}`;
-    const nPub = !!S.team.weeks[ymd(nm)];
-    if (!nSchool && !nCp && !nPub) {
-      $("nBody").innerHTML = `<p style="margin:0;color:var(--muted)">Le responsable n'a pas encore publié le planning du ${fr(nm, { day: "numeric", month: "long" })} au ${fr(addDays(nm, 6), { day: "numeric", month: "long" })}.</p>`;
-      $("nEdit").textContent = "Voir le planning"; $("nEdit").className = "btn";
-    } else {
-      let tot = 0; const r = [];
-      for (let i = 0; i < 7; i++) { const x = addDays(nm, i), xs = ymd(x), p = workPlan(xs), cp = !!(entry(xs) || {}).cp, sc = !cp && isSchoolDay(xs), pm = cp ? cpMin() : sc ? schoolPerDay() : planned(p); tot += pm || 0;
-        r.push(`<div><span class="num" style="text-transform:capitalize">${dayName(x)}</span><span class="num">${cp ? '<span class="chip cp">Congé payé</span>' : sc ? '<span class="chip school">Cours</span>' : p ? (p.off ? '<span class="chip off">Repos</span>' : planText(p)) : '<span style="color:var(--muted)">—</span>'}</span><span class="num">${pm ? dur(pm) : ""}</span></div>`); }
-      $("nBody").innerHTML = `<div class="plan-mini">${r.join("")}</div><div class="ptotal"><span>Total prévu</span><span class="num">${dur(tot)}</span></div>`;
-      $("nEdit").textContent = "Voir le planning"; $("nEdit").className = "btn";
-    }
+    $("dnNext").textContent = next || "Rien de prévu pour l'instant";
   }
   $("nEdit").onclick = () => { pWeek = monday(now()); pDraft = null; pSchoolDraft = null; setTab("plan"); };
 

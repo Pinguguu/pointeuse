@@ -126,38 +126,22 @@
   </section>
 
 
-  <section data-view="dash" style="display:grid;gap:20px">
+  <section data-view="dash" class="dash">
     <div class="panel">
-      <div class="panel-head"><h2>Aujourd'hui</h2><span id="todayChip"></span></div>
-      <div class="today-row">
-        <div><div class="label">Arrivée</div><div class="v" id="tIn">—</div></div>
-        <div><div class="label">Départ</div><div class="v" id="tOut">—</div></div>
-        <div><div class="label">Travaillé</div><div class="v big" id="tWork">—</div></div>
-      </div>
-      <div class="label" id="tPlan" style="text-transform:none;letter-spacing:0;font-weight:400"></div>
+      <div class="panel-head"><h2 id="dwTitle">Cette semaine</h2><span class="muted" id="dwRange"></span></div>
+      <div class="dw" id="dwRows"></div>
+      <div class="dw-axis" id="dwAxis" aria-hidden="true"></div>
+      <div class="legend"><span><i class="lg-r"></i>Pointé</span><span><i class="lg-p"></i>Prévu</span></div>
+      <p class="muted" id="dwNote" style="margin:0" hidden></p>
     </div>
-    <div class="grid2">
-      <div class="panel">
-        <div class="panel-head"><h2 id="mTitle">Ce mois</h2></div>
-        <div class="month-total"><span class="v" id="mTotal">0 h 00</span><span class="label">travaillées</span></div>
-        <div class="kv">
-          <div><div class="label">Jours travaillés</div><div class="v" id="mDays">0</div></div>
-          <div><div class="label">Jours off</div><div class="v" id="mOff">0</div></div>
-          <div id="mCpBox" hidden><div class="label">Congés payés</div><div class="v" id="mCp">0</div></div>
-          <div id="mSchoolBox" hidden><div class="label">Jours de cours</div><div class="v" id="mSchool">0</div></div>
-          <div><div class="label">Moyenne / jour</div><div class="v" id="mAvg">—</div></div>
-          <div><div class="label">Écart au contrat</div><div class="v" id="mDelta">—</div></div>
-        </div>
-      </div>
-      <div class="panel">
-        <div class="panel-head"><h2 id="wTitle">Cette semaine</h2><span class="num" id="wTotal"></span></div>
-        <div class="week-bars" id="wBars"></div>
-        <div class="legend"><span><i style="border-top:6px solid var(--accent)"></i>Travaillé</span><span><i style="border-top:2px dashed var(--ink)"></i>Prévu</span><span id="legSchool" hidden><i style="border-top:6px solid var(--school)"></i>Cours</span><span id="legCp" hidden><i style="border-top:6px solid var(--cp)"></i>Congé</span></div>
-      </div>
+    <div class="dstats">
+      <div><span class="label">Semaine</span><b id="dsWeek">—</b><small id="dsWeekT"></small></div>
+      <div><span class="label" id="dsMonthL">Ce mois</span><b id="dsMonth">—</b><small id="dsMonthD"></small></div>
+      <div><span class="label">Écart</span><b id="mDelta">—</b><small>au contrat</small></div>
     </div>
-    <div class="panel">
-      <div class="panel-head"><h2 id="nTitle">Cette semaine</h2><button class="btn" id="nEdit">Modifier le planning</button></div>
-      <div id="nBody"></div>
+    <div class="panel dnext">
+      <div><div class="label">Prochain service</div><b id="dnNext">—</b></div>
+      <button class="btn" id="nEdit">Voir le planning</button>
     </div>
   </section>
 
