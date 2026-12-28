@@ -56,7 +56,7 @@
 
   // ---------- État ----------
   const DEFAULTS = { weekly: 35, school: 35, cp: 7 };
-  const S = { months: {}, plans: {}, school: {}, team: { manager: false, weeks: {} }, settings: { ...DEFAULTS } };
+  const S = { months: {}, plans: {}, school: {}, team: { manager: false, weeks: {} }, settings: { ...DEFAULTS }, swaps: [] };
   const now = () => new Date();
 
   const span = (a, b) => { let x = toMin(b) - toMin(a); if (x < 0) x += 1440; return x; };
@@ -200,7 +200,7 @@
     if (err && (err.status !== 0 || !last)) { showAuth(err.inviteRequired, err.status === 0 ? err.message : ""); return; }
     const firstOpen = !me;
     me = r ? r.user.username : last; offline = !r;
-    if (r) { account = r.user; S.team = r.team || { manager: false, weeks: {} }; lsWrite("pointeuse-team:" + me, S.team); pTeam = null; }
+    if (r) { account = r.user; S.team = r.team || { manager: false, weeks: {} }; lsWrite("pointeuse-team:" + me, S.team); pTeam = null; S.swaps = r.swaps || []; }
     else S.team = { manager: false, weeks: {}, ...lsRead("pointeuse-team:" + me) };
     try { localStorage.setItem("pointeuse-user", me); } catch {}
     S.months = {}; S.plans = {}; S.school = {}; S.settings = { ...DEFAULTS };
@@ -211,7 +211,7 @@
     $("who").textContent = me; $("aUser").textContent = me; renderAccount();
     $("tabTeam").hidden = !S.team.manager;
     if (tab === "team") { if (S.team.manager) loadTeam(); else setTab("dash"); }
-    renderTeamNotice();
+    renderTeamNotice(); renderSwaps();
     $("auth").hidden = true;
     if (firstOpen) { $("app").hidden = true; $("badge").hidden = false; badgeTouched = false; tickBadge(); }
     renderSync(); render();
@@ -239,6 +239,7 @@
   function showAuth(invite, msg, card = "login") {
     inviteRequired = !!invite;
     wk = null; $("wkBox").hidden = true; $("wkScript").value = "";
+    S.swaps = []; $("swNotices").innerHTML = "";
     $("badge").hidden = true; $("app").hidden = true; $("auth").hidden = false;
     setAuthMode(authMode); showCard(card);
     if (msg) { $("auErr").textContent = msg; $("auErr").hidden = false; }
@@ -766,7 +767,7 @@
     const tw = S.team.weeks[pKey()];
     $("pPubNote").hidden = !tw; $("pEditActions").hidden = !!tw; $("pCopy").hidden = !!tw;
     if (tw) $("pPubNote").textContent = `Planning publié par le responsable le ${fr(new Date(tw.publishedAt), { day: "numeric", month: "long" })} à ${hm(new Date(tw.publishedAt))} : lecture seule.`;
-    loadPlanTeam();
+    loadPlanTeam(); renderPlanSwaps();
     $("pTotalRow").hidden = !!tw;
     if (tw) {
       $("pSchoolBox").hidden = true; $("pList").innerHTML = "";
@@ -1121,7 +1122,7 @@
     let r; try { r = await api("GET", "/api/team/" + key); } catch (e) { if (ticket === tLoading) $("tGrid").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
     if (ticket !== tLoading) return;
     tData = r; tDraft = r.draft || (r.published ? JSON.parse(JSON.stringify(r.published)) : { rows: {} });
-    renderTeam();
+    renderTeam(); refreshSwaps();
   }
   function renderTeam() {
     $("tTitle").textContent = `Semaine ${isoWeek(tWeek)}`;
@@ -1278,6 +1279,7 @@
     let r; try { r = await api("GET", "/api/team/" + key); } catch { return; }
     if (ticket !== pTeamTicket || !r.published) return;
     pTeam = r; $("pTeamGrid").innerHTML = teamTimelineHtml(r, r.published.rows, weekLabel(pWeek), false); $("pTeamPanel").hidden = false; fitBars($("pTeamGrid"));
+    renderPlanSwaps();
   }
   $("pTeamImage").onclick = () => pTeam && showTeamImage(pTeam, pTeam.published.rows, pWeek, $("pTeamImage"));
   $("pTeamPrint").onclick = () => pTeam && printTeam(pTeam, pTeam.published.rows, pWeek);
@@ -1298,6 +1300,165 @@
       };
     }
   }
+
+  // ---------- Échanges de service ----------
+  // Proposer un service publié à un collègue ; le collègue accepte ; le responsable valide dans Équipe.
+  const svcShift = (rows, u, ds) => { const q = ((rows || {})[u] || {})[ds]; return q && !q.off && q.start && q.end ? q : null; };
+  const svcPassed = (ds, q) => ds < ymd(now()) || (ds === ymd(now()) && (!q || q.start <= hm(now())));
+  const dayLong = ds => fr(parse(ds), { weekday: "long", day: "numeric", month: "long" });
+  const dayShort = ds => fr(parse(ds), { weekday: "short", day: "numeric" }).replace(".", "");
+  const swKey = k => `pointeuse-sw${k}:${me}`;
+  const swList = k => { const v = lsRead(swKey(k)); return Array.isArray(v) ? v : []; };
+  const swMark = (k, id) => { const l = swList(k).filter(x => x !== id).slice(-100); l.push(id); lsWrite(swKey(k), l); };
+  // Total prévu de ma semaine (planning publié), avant et après un échange.
+  function myWeekMin(ds) { const w = S.team.weeks[ymd(monday(parse(ds)))]; return w ? Object.values(w.days).reduce((t, q) => t + (planned(q) || 0), 0) : 0; }
+  async function swapCall(path, body, okMsg) {
+    try { const r = await api("POST", path, body); S.swaps = r.swaps || []; if (okMsg) toast(okMsg); }
+    catch (e) { toast(e.message); refreshSwaps(); return false; }
+    renderSwaps(); return true;
+  }
+  async function refreshSwaps() {
+    if (!me || offline) return;
+    try { const r = await api("GET", "/api/swaps"); S.swaps = r.swaps || []; renderSwaps(); } catch {}
+  }
+  function swapLine(s) {
+    const a = `${dayLong(s.day)} · ${planText(s.shift)}`;
+    return s.mode === "trade" ? `${a}, contre ${dayLong(s.tradeDay)} · ${planText(s.tradeShift)}` : a;
+  }
+  function renderSwaps() {
+    const list = S.swaps || [], hidden = swList("hide"), seen = swList("seen"), cards = [];
+    for (const s of list) {
+      const msg = s.message ? `<span class="sw-msg">« ${esc(s.message)} »</span>` : "";
+      if (s.canAccept && !hidden.includes(s.id)) {
+        const before = myWeekMin(s.day), after = before + (planned(s.shift) || 0) - (s.mode === "trade" ? planned(s.tradeShift) || 0 : 0);
+        const what = s.mode === "trade"
+          ? `<b>${esc(s.from.name)}</b> propose d'échanger : vous prenez son service du <b>${dayLong(s.day)}</b> (${planText(s.shift)}) et lui donnez le vôtre du <b>${dayLong(s.tradeDay)}</b> (${planText(s.tradeShift)}).`
+          : `<b>${esc(s.from.name)}</b> propose son service du <b>${dayLong(s.day)}</b> · ${planText(s.shift)} (${dur(planned(s.shift))}).`;
+        cards.push(`<div class="notice sw-card"><span>${what}</span>${msg}<span class="sw-eff">Votre semaine passerait de ${dur(before)} à ${dur(after)}.</span>
+          <div class="sw-btns"><button type="button" class="btn" data-sw="no" data-id="${s.id}">Pas dispo</button><button type="button" class="btn primary" data-sw="accept" data-id="${s.id}">${s.mode === "trade" ? "J'accepte l'échange" : "Je prends"}</button></div></div>`);
+      } else if ((s.mine || s.taker) && ["approved", "refused", "declined"].includes(s.status) && !seen.includes(s.id) && !(s.status === "declined" && s.taker)) {
+        const other = s.mine ? (s.to ? s.to.name : "") : s.from.name;
+        const txt = s.status === "approved"
+          ? (s.mine ? `Échange validé : <b>${esc(other)}</b> prend votre service du ${dayLong(s.day)} (${planText(s.shift)}).` : `Échange validé : vous prenez le service de <b>${esc(other)}</b> le ${dayLong(s.day)} (${planText(s.shift)}).`)
+          : s.status === "refused" ? `Le responsable a refusé l'échange du ${dayLong(s.day)}${s.mine ? ` avec ${esc(other)}` : ` de ${esc(other)}`}.`
+          : `<b>${esc(other)}</b> n'est pas disponible pour votre service du ${dayLong(s.day)}.`;
+        cards.push(`<div class="notice sw-card ${s.status === "approved" ? "ok" : ""}"><span>${txt}</span><div class="sw-btns"><button type="button" class="btn" data-sw="seen" data-id="${s.id}">OK</button>${s.status === "approved" ? `<button type="button" class="btn" data-sw="plan" data-id="${s.id}" data-day="${s.day}">Voir le planning</button>` : ""}</div></div>`);
+      } else if (s.mine && (s.status === "open" || s.status === "accepted") && s.problem) {
+        cards.push(`<div class="notice sw-card"><span>Votre proposition du ${dayLong(s.day)} n'est plus possible : ${esc(s.problem)}</span><div class="sw-btns"><button type="button" class="btn" data-sw="cancel" data-id="${s.id}">Retirer</button></div></div>`);
+      } else if (s.taker && s.status === "accepted" && !s.problem) {
+        cards.push(`<div class="notice sw-card info"><span>Vous avez accepté le service de <b>${esc(s.from.name)}</b> du ${dayLong(s.day)} : en attente de validation du responsable.</span></div>`);
+      }
+    }
+    $("swNotices").innerHTML = cards.join("");
+    bindSwapButtons($("swNotices"));
+    renderPlanSwaps(); renderTeamSwaps();
+  }
+  function bindSwapButtons(root) {
+    root.querySelectorAll("[data-sw]").forEach(b => b.onclick = async () => {
+      const id = b.dataset.id, k = b.dataset.sw, s = (S.swaps || []).find(x => x.id === id);
+      if (k === "seen") { swMark("seen", id); renderSwaps(); return; }
+      if (k === "plan") { swMark("seen", id); pWeek = monday(parse(b.dataset.day)); pDraft = null; pSchoolDraft = null; setTab("plan"); renderSwaps(); return; }
+      if (k === "no") { if (s && s.mode !== "all") await swapCall(`/api/swaps/${id}/decline`); else { swMark("hide", id); renderSwaps(); } return; }
+      b.disabled = true;
+      if (k === "accept") await swapCall(`/api/swaps/${id}/accept`, undefined, "C'est noté : le responsable doit encore valider.");
+      else if (k === "cancel") await swapCall(`/api/swaps/${id}/cancel`, undefined, "Proposition retirée");
+      else if (k === "approve" || k === "refuse") {
+        if (await swapCall(`/api/swaps/${id}/${k}`, undefined, k === "approve" ? "Échange validé : le planning est à jour." : "Échange refusé")) { if (k === "approve") { loadTeam(); boot(); } }
+      }
+      b.disabled = false;
+    });
+  }
+  // Planning (semaine publiée) : mes services à venir, avec « Proposer un échange » ou l'état de la proposition.
+  function renderPlanSwaps() {
+    const key = ymd(pWeek), tw = S.team.weeks[key];
+    if (tab !== "plan" || !tw) { $("pSwapPanel").hidden = true; return; }
+    const out = [];
+    for (let i = 0; i < 7; i++) {
+      const ds = ymd(addDays(pWeek, i)), q = tw.days[ds];
+      if (!q || q.off || !q.start || !q.end || svcPassed(ds, q)) continue;
+      const s = (S.swaps || []).find(x => x.mine && x.day === ds && (x.status === "open" || x.status === "accepted"));
+      let state = "", btn = `<button type="button" class="btn" data-swopen="${ds}">Proposer un échange</button>`;
+      if (s) {
+        btn = `<button type="button" class="btn ghost" data-sw="cancel" data-id="${s.id}">Retirer</button>`;
+        state = s.problem ? `Plus possible : ${esc(s.problem)}`
+          : s.status === "accepted" ? `${esc(s.to.name)} a accepté · en attente de validation`
+          : s.mode === "all" ? "Proposé à toute l'équipe" : s.mode === "one" ? `Proposé à ${esc(s.to.name)}` : `Échange proposé à ${esc(s.to.name)} (${dayShort(s.tradeDay)})`;
+      }
+      out.push(`<div class="sw-row"><span class="sw-d">${dayShort(ds)}</span><span class="num">${planText(q)}${state ? `<small class="sw-state ${s && s.status === "accepted" && !s.problem ? "ok" : ""}">${state}</small>` : ""}</span>${btn}</div>`);
+    }
+    $("pSwapPanel").hidden = !out.length;
+    $("pSwaps").innerHTML = out.join("");
+    bindSwapButtons($("pSwaps"));
+    $("pSwaps").querySelectorAll("[data-swopen]").forEach(b => b.onclick = () => openSwap(b.dataset.swopen, b));
+  }
+  // Équipe (responsable) : échanges acceptés qui attendent la validation, avec les alertes.
+  function renderTeamSwaps() {
+    const pend = (S.swaps || []).filter(s => s.pending);
+    const tb = $("tabTeam"); tb.textContent = "Équipe"; if (pend.length) tb.insertAdjacentHTML("beforeend", ` <span class="tbadge" aria-label="${pend.length} à valider">${pend.length}</span>`);
+    $("tSwapPanel").hidden = !pend.length;
+    $("tSwaps").innerHTML = pend.map(s => {
+      const who = s.mode === "trade" ? `<b>${esc(s.from.name)}</b> ⇄ <b>${esc(s.to.name)}</b>` : `<b>${esc(s.from.name)}</b> → <b>${esc(s.to.name)}</b>`;
+      const lines = s.mode === "trade"
+        ? `<div class="sw-svc">${esc(s.to.name)} prend ${dayLong(s.day)} · <b class="num">${planText(s.shift)}</b></div><div class="sw-svc">${esc(s.from.name)} prend ${dayLong(s.tradeDay)} · <b class="num">${planText(s.tradeShift)}</b></div>`
+        : `<div class="sw-svc">${dayLong(s.day)} · <b class="num">${planText(s.shift)}</b></div>`;
+      const checks = (s.checks || []).map(c => `<div class="sw-check ${c.warn ? "warn" : "ok"}">${c.warn ? "⚠" : "✓"} ${esc(c.text)}</div>`).join("");
+      return `<div class="sw-item"><div>${who}</div>${lines}${s.message ? `<span class="sw-msg">« ${esc(s.message)} »</span>` : ""}${checks}
+        <div class="sw-btns"><button type="button" class="btn" data-sw="refuse" data-id="${s.id}">Refuser</button><button type="button" class="btn primary" data-sw="approve" data-id="${s.id}">Valider</button></div></div>`;
+    }).join("");
+    bindSwapButtons($("tSwaps"));
+  }
+
+  // Feuille « Proposer un échange »
+  let swDay = null, swOpener = null;
+  async function openSwap(ds, opener) {
+    swDay = ds; swOpener = opener;
+    if (!pTeam || pTeam.days[0] !== ymd(monday(parse(ds)))) { try { pTeam = await api("GET", "/api/team/" + ymd(monday(parse(ds)))); } catch (e) { toast(e.message); return; } }
+    const q = svcShift(pTeam.published.rows, pTeam.me, ds);
+    if (!q) { toast("Ce service n'est plus à votre planning."); return; }
+    $("swSvc").innerHTML = `${dayLong(ds).replace(/^./, c => c.toUpperCase())} · <b class="num">${planText(q)}</b>`;
+    document.querySelector('input[name="swMode"][value="all"]').checked = true;
+    $("swMsg").value = ""; $("swErr").hidden = true;
+    swFill(); $("swSheet").hidden = false; document.querySelector('input[name="swMode"]:checked').focus();
+  }
+  function closeSwap() { $("swSheet").hidden = true; if (swOpener && document.body.contains(swOpener)) swOpener.focus(); }
+  const swMode = () => document.querySelector('input[name="swMode"]:checked').value;
+  function swFill() {
+    const mode = swMode(), t = pTeam, rows = t.published.rows, leave = t.leave || {};
+    const free = (u, ds) => !svcShift(rows, u, ds) && !(leave[u] || []).includes(ds);
+    const others = t.members.filter(m => m.id !== t.me);
+    document.querySelectorAll(".sw-opt").forEach(l => l.classList.toggle("on", l.querySelector("input").checked));
+    $("swToF").hidden = mode === "all"; $("swTradeF").hidden = mode !== "trade";
+    const prev = $("swTo").value;
+    let cands = [];
+    if (mode === "one") cands = others.filter(m => free(m.id, swDay));
+    const tradeOk = (u, ds) => { const q = svcShift(rows, u, ds); return q && !svcPassed(ds, q) && (ds === swDay || (free(t.me, ds) && free(u, swDay))); };
+    if (mode === "trade") cands = others.filter(m => t.days.some(ds => tradeOk(m.id, ds)));
+    $("swTo").innerHTML = cands.length ? cands.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("") : `<option value="">Personne de disponible</option>`;
+    if (cands.some(m => m.id === prev)) $("swTo").value = prev;
+    if (mode === "trade") {
+      const u = $("swTo").value;
+      const svcs = u ? t.days.filter(ds => tradeOk(u, ds)) : [];
+      $("swTrade").innerHTML = svcs.length ? svcs.map(ds => `<option value="${ds}">${dayShort(ds)} · ${planText(svcShift(rows, u, ds))}</option>`).join("") : `<option value="">Aucun service possible</option>`;
+    }
+    $("swSend").disabled = (mode !== "all" && !$("swTo").value) || (mode === "trade" && !$("swTrade").value);
+  }
+  document.querySelectorAll('input[name="swMode"]').forEach(r => r.onchange = swFill);
+  $("swTo").onchange = swFill;
+  $("swClose").onclick = $("swCancel").onclick = closeSwap;
+  $("swSheet").addEventListener("click", ev => { if (ev.target === $("swSheet")) closeSwap(); });
+  document.addEventListener("keydown", ev => { if (ev.key === "Escape" && !$("swSheet").hidden) closeSwap(); });
+  $("swForm").onsubmit = async ev => {
+    ev.preventDefault();
+    const mode = swMode(), body = { day: swDay, mode, message: $("swMsg").value.trim() };
+    if (mode !== "all") body.to = $("swTo").value;
+    if (mode === "trade") body.tradeDay = $("swTrade").value;
+    $("swSend").disabled = true;
+    try { const r = await api("POST", "/api/swaps", body); S.swaps = r.swaps || []; closeSwap(); toast(mode === "all" ? "Proposé à toute l'équipe" : "Proposition envoyée"); renderSwaps(); }
+    catch (e) { $("swErr").textContent = e.message; $("swErr").hidden = false; }
+    $("swSend").disabled = false;
+  };
+  setInterval(() => { if (me && !document.hidden) refreshSwaps(); }, 120000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && me) refreshSwaps(); });
 
   // ---------- Réglages ----------
   function renderSet() {

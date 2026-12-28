@@ -432,3 +432,36 @@ time-pick > select.tsel:disabled { opacity: .45; }
   .tl-focus .tl-bar { font-size: 13px; padding: 0 7px; } .tl-focus .tl-h { display: inline; }
 }
 body.sheet-open { overflow: hidden; }
+
+/* Échanges de service */
+.sw-notices { display: grid; gap: 10px; }
+.sw-notices:empty { display: none; }
+.sw-card { display: grid; gap: 8px; background: var(--accent-soft); }
+.sw-card.ok { background: var(--in-soft); }
+.sw-card.info { background: var(--paper); border: 1px solid var(--line); }
+.sw-msg { color: var(--muted); font-style: italic; }
+.sw-eff { font-size: 13px; color: var(--muted); }
+.sw-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.sw-list { display: grid; gap: 8px; }
+.sw-row { display: grid; grid-template-columns: 64px 1fr auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+.sw-row:first-child { border-top: 0; }
+.sw-d { font-weight: 600; text-transform: capitalize; }
+.sw-state { display: block; font-family: var(--body); font-size: 12.5px; color: var(--off); }
+.sw-state.ok { color: var(--in); }
+.sw-pending { border-color: var(--off); margin-bottom: 20px; }
+.sw-item { display: grid; gap: 7px; padding: 10px 0; border-top: 1px solid var(--line); }
+.sw-item:first-child { border-top: 0; padding-top: 0; }
+.sw-svc { background: var(--paper); border-radius: 9px; padding: 8px 11px; font-size: 14px; }
+.sw-svc:first-letter, .sw-svc::first-letter { text-transform: uppercase; }
+.sw-check { border-radius: 8px; padding: 6px 10px; font-size: 13px; font-weight: 600; }
+.sw-check.ok { color: var(--in); background: var(--in-soft); }
+.sw-check.warn { color: var(--off); background: var(--off-soft); }
+.tbadge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--warn); color: #fff; font-size: 11px; font-weight: 700; vertical-align: 2px; }
+.sw-inner { grid-template-rows: none; overflow: auto; }
+.sw-opts { display: grid; gap: 8px; }
+.sw-opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; cursor: pointer; }
+.sw-opt.on { border-color: var(--accent); background: var(--accent-soft); }
+.sw-opt input { margin-top: 3px; accent-color: var(--accent); }
+.sw-opt small { display: block; color: var(--muted); font-size: 12.5px; }
+.sw-select { width: 100%; font-size: 16px; }
+@media (max-width: 480px) { .sw-row { grid-template-columns: 52px 1fr; } .sw-row .btn { grid-column: 1 / -1; } }

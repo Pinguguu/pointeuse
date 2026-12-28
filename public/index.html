@@ -129,6 +129,7 @@
   <div class="notice" id="syncNotice" hidden></div>
   <div class="notice" id="teamNotice" hidden><span id="teamNoticeTxt"></span> <button type="button" class="linkbtn" id="teamNoticeGo">Voir le planning</button></div>
   <div class="notice" id="mailNotice" hidden>Ajoutez votre adresse e-mail pour pouvoir récupérer votre mot de passe si vous l'oubliez. <button type="button" class="linkbtn" id="mailGo">Ajouter mon e-mail</button></div>
+  <div class="sw-notices" id="swNotices"></div>
   <nav class="tabs" role="tablist">
     <button class="tab" role="tab" data-tab="dash" aria-selected="true">Tableau de bord</button>
     <button class="tab" role="tab" data-tab="hist" aria-selected="false">Historique</button>
@@ -212,10 +213,19 @@
       <div id="pTeamGrid"></div>
       <div class="actions"><button class="btn" id="pTeamImage">Image (WhatsApp)</button><button class="btn" id="pTeamPrint">Imprimer</button></div>
     </div>
+    <div class="panel" id="pSwapPanel" hidden>
+      <h2 style="font-size:17px">Échanger un service</h2>
+      <p class="hint">Proposez un de vos services à vos collègues. Le planning ne change qu'une fois l'échange validé par le responsable.</p>
+      <div id="pSwaps" class="sw-list"></div>
+    </div>
   </section>
 
   <!-- Planning de l'équipe : réservé au responsable (MANAGERS) -->
   <section data-view="team" hidden>
+    <div class="panel sw-pending" id="tSwapPanel" hidden>
+      <h2 style="font-size:17px">Échanges à valider</h2>
+      <div id="tSwaps" class="sw-list"></div>
+    </div>
     <div class="panel">
       <div class="panel-head">
         <div class="mnav">
@@ -356,6 +366,24 @@
       <p class="hint" id="cpSum"></p>
     </div>
     <div class="sheet-actions"><button type="submit" class="btn primary" id="cpSave">Enregistrer les congés</button><button type="button" class="btn" id="cpCancel">Annuler</button></div>
+  </form>
+</div>
+
+<!-- ============ ÉCHANGE DE SERVICE ============ -->
+<div class="sheet" id="swSheet" role="dialog" aria-modal="true" aria-labelledby="swTitle" hidden>
+  <form class="sheet-inner sw-inner" id="swForm" novalidate>
+    <div class="sheet-head"><h2 id="swTitle">Proposer un échange</h2><button type="button" class="iconbtn" id="swClose" aria-label="Fermer">✕</button></div>
+    <div class="sw-svc" id="swSvc"></div>
+    <div class="sw-opts" role="radiogroup" aria-label="À qui proposer">
+      <label class="sw-opt"><input type="radio" name="swMode" value="all" checked><span>À toute l'équipe<small>Le premier collègue libre qui accepte le prend.</small></span></label>
+      <label class="sw-opt"><input type="radio" name="swMode" value="one"><span>À un collègue en particulier<small>Seulement les collègues libres ce jour-là.</small></span></label>
+      <label class="sw-opt"><input type="radio" name="swMode" value="trade"><span>Contre un de ses services<small>Vous échangez vos deux créneaux (même semaine).</small></span></label>
+    </div>
+    <div class="field" id="swToF" hidden><label for="swTo">Collègue</label><select id="swTo" class="sw-select"></select></div>
+    <div class="field" id="swTradeF" hidden><label for="swTrade">Son service en échange</label><select id="swTrade" class="sw-select"></select></div>
+    <div class="field"><label for="swMsg">Message (facultatif)</label><input id="swMsg" class="wide" maxlength="140" placeholder="Ex. : rendez-vous médical"></div>
+    <p class="err" id="swErr" role="alert" hidden></p>
+    <div class="sheet-actions"><button type="submit" class="btn primary" id="swSend">Proposer</button><button type="button" class="btn" id="swCancel">Annuler</button></div>
   </form>
 </div>
 

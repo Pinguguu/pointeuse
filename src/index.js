@@ -100,6 +100,11 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS widget_keys (
      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
      token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS swaps (
+     id TEXT PRIMARY KEY, day TEXT NOT NULL, from_user TEXT NOT NULL, to_user TEXT, mode TEXT NOT NULL,
+     trade_day TEXT, shift TEXT NOT NULL, trade_shift TEXT, message TEXT, status TEXT NOT NULL,
+     created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS swaps_day ON swaps(day, status)`,
 ];
 let schemaReady = null;
 async function migrate(env) {
@@ -375,6 +380,7 @@ async function deleteAccount(env, request) {
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
     env.DB.prepare('DELETE FROM password_resets WHERE user_id = ?').bind(user.id),
     env.DB.prepare('DELETE FROM widget_keys WHERE user_id = ?').bind(user.id),
+    env.DB.prepare('DELETE FROM swaps WHERE from_user = ? OR to_user = ?').bind(user.id, user.id),
     env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
   ]);
   const secure = new URL(request.url).protocol === 'https:';
@@ -437,7 +443,7 @@ async function listDocs(env, request) {
   const { results } = await env.DB.prepare('SELECT id, data FROM docs WHERE user_id = ? LIMIT ?').bind(user.id, MAX_DOCS).all();
   const docs = {};
   for (const r of results) { try { docs[r.id] = JSON.parse(r.data); } catch (e) { /* ligne illisible : ignorée */ } }
-  return json({ user: publicUser(env, user.username, user.email), docs, team: await myTeamWeeks(env, user) });
+  return json({ user: publicUser(env, user.username, user.email), docs, team: await myTeamWeeks(env, user), swaps: await swapsFor(env, user) });
 }
 
 async function putDoc(env, request, rawId) {
@@ -585,6 +591,224 @@ async function myTeamWeeks(env, user) {
   return { manager: isManager(env, user.username), weeks };
 }
 
+/* ---------- échanges de service entre collègues ---------- */
+// Un membre propose un service d'une semaine publiée ; un collègue libre l'accepte ; le responsable valide.
+// Rien ne change dans le planning avant la validation. Statuts : open → accepted → approved | refused,
+// ou declined (le collègue visé refuse), cancelled (annulé par celui qui propose, ou devenu sans objet).
+const SWAP_MODES = ['all', 'one', 'trade'];
+function parisNow() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(new Date()).map((x) => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour}:${p.minute}` };
+}
+const addDay = (ds, n) => new Date(Date.parse(ds + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const mondayOf = (ds) => { const d = new Date(ds + 'T00:00:00Z'); return addDay(ds, -((d.getUTCDay() + 6) % 7)); };
+const shiftOf = (rows, uid, ds) => { const q = ((rows || {})[uid] || {})[ds]; return q && !q.off && q.start && q.end ? q : null; };
+const shiftKey = (q) => q ? [q.start, q.end, q.start2 || '', q.end2 || ''].join('|') : '';
+const isPassed = (ds, q, now) => ds < now.day || (ds === now.day && (!q || q.start <= now.hm));
+const toMinutes = (s) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+const shiftMin = (q) => { const sp = (a, b) => { let x = toMinutes(b) - toMinutes(a); if (x < 0) x += 1440; return x; }; return q ? sp(q.start, q.end) + (q.start2 && q.end2 ? sp(q.start2, q.end2) : 0) : 0; };
+// Début et fin d'un service en minutes depuis minuit du jour (la fin peut dépasser 24 h).
+const shiftSpan = (q) => { const a = toMinutes(q.start); const last = q.start2 && q.end2 ? q.end2 : q.end; let b = toMinutes(last); const ref = q.start2 && q.end2 ? toMinutes(q.start2) : a; if (b <= ref) b += 1440; return [a, b]; };
+
+async function publishedRows(env, weeks) {
+  const list = [...new Set(weeks)];
+  if (!list.length) return {};
+  const { results } = await env.DB.prepare(`SELECT week, published FROM team_weeks WHERE published IS NOT NULL AND week IN (${list.map(() => '?').join(',')})`).bind(...list).all();
+  const out = {};
+  for (const r of results) out[r.week] = (parseJson(r.published) || {}).rows || {};
+  return out;
+}
+// Toutes les lignes publiées réunies par personne et par jour.
+function mergeRows(byWeek) {
+  const all = {};
+  for (const rows of Object.values(byWeek)) for (const [u, days] of Object.entries(rows)) all[u] = { ...(all[u] || {}), ...days };
+  return all;
+}
+// Applique un échange à des lignes de planning (copie).
+function applySwapRows(rows, s) {
+  const r = JSON.parse(JSON.stringify(rows || {}));
+  const set = (u, ds, q) => { r[u] = r[u] || {}; if (q) r[u][ds] = { ...q }; else delete r[u][ds]; if (!Object.keys(r[u]).length) delete r[u]; };
+  if (s.mode === 'trade' && s.trade_day === s.day) { set(s.from_user, s.day, s.trade_shift); set(s.to_user, s.day, s.shift); }
+  else {
+    set(s.from_user, s.day, null); set(s.to_user, s.day, s.shift);
+    if (s.mode === 'trade') { set(s.to_user, s.trade_day, null); set(s.from_user, s.trade_day, s.trade_shift); }
+  }
+  return r;
+}
+// Alertes pour le responsable : repos de 11 h entre deux services, plus de 48 h dans la semaine.
+function swapChecks(all, s, names) {
+  const after = applySwapRows(all, s), out = [];
+  const people = s.mode === 'trade' ? [s.to_user, s.from_user] : [s.to_user];
+  for (const u of people) {
+    const name = names[u] || "Quelqu’un";
+    const target = u === s.to_user ? s.day : s.trade_day;
+    for (const [a, b] of [[addDay(target, -1), target], [target, addDay(target, 1)]]) {
+      const qa = shiftOf(after, u, a), qb = shiftOf(after, u, b);
+      if (!qa || !qb) continue;
+      const rest = 1440 + shiftSpan(qb)[0] - shiftSpan(qa)[1];
+      if (rest < 660) out.push({ warn: true, text: `${name} : seulement ${Math.floor(rest / 60)} h ${String(rest % 60).padStart(2, '0')} de repos entre deux services` });
+    }
+    const mon = mondayOf(target);
+    let tot = 0; for (let i = 0; i < 7; i++) tot += shiftMin(shiftOf(after, u, addDay(mon, i)));
+    const h = `${Math.floor(tot / 60)}h${tot % 60 ? String(tot % 60).padStart(2, '0') : ''}`;
+    out.push(tot > 48 * 60 ? { warn: true, text: `${name} : ${h} cette semaine (plus de 48 h)` } : { text: `${name} : ${h} cette semaine` });
+  }
+  if (!out.some((c) => c.warn)) out.unshift({ text: 'Repos de 11 h respecté' });
+  return out;
+}
+
+async function loadSwap(env, id) {
+  const s = await env.DB.prepare('SELECT * FROM swaps WHERE id = ?').bind(id).first();
+  if (!s) throw new HttpError(404, 'Cet échange n’existe plus.');
+  s.shift = parseJson(s.shift); s.trade_shift = parseJson(s.trade_shift);
+  return s;
+}
+// Vérifie que l'échange est encore possible avec le planning publié actuel ; renvoie la raison sinon.
+function swapProblem(all, s, leave, now) {
+  if (isPassed(s.day, s.shift, now) || (s.mode === 'trade' && isPassed(s.trade_day, s.trade_shift, now))) return 'Le service a déjà commencé.';
+  if (shiftKey(shiftOf(all, s.from_user, s.day)) !== shiftKey(s.shift)) return 'Le planning a changé depuis la proposition.';
+  if (s.mode === 'trade' && s.to_user && shiftKey(shiftOf(all, s.to_user, s.trade_day)) !== shiftKey(s.trade_shift)) return 'Le planning a changé depuis la proposition.';
+  if (s.to_user) {
+    const sameDay = s.mode === 'trade' && s.trade_day === s.day;
+    if (!sameDay && shiftOf(all, s.to_user, s.day)) return 'Déjà en service ce jour-là.';
+    if (((leave || {})[s.to_user] || []).includes(s.day)) return 'En congé ce jour-là.';
+    if (s.mode === 'trade' && !sameDay) {
+      if (shiftOf(all, s.from_user, s.trade_day)) return 'Celui qui propose est déjà en service ce jour-là.';
+      if (((leave || {})[s.from_user] || []).includes(s.trade_day)) return 'Celui qui propose est en congé ce jour-là.';
+    }
+  }
+  return null;
+}
+
+// Échanges visibles par ce compte (joints à /api/docs et renvoyés après chaque action).
+async function swapsFor(env, user) {
+  const now = parisNow(), manager = isManager(env, user.username);
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM swaps WHERE day >= ? AND (status IN ('open','accepted') OR updated_at >= ?) ORDER BY created_at DESC LIMIT 300"
+  ).bind(addDay(now.day, -1), new Date(Date.now() - 10 * 864e5).toISOString()).all();
+  if (!results.length) return [];
+  const all = await accounts(env), members = await teamMembers(env, all), names = Object.fromEntries(all.map((a) => [a.id, a.name]));
+  const isMember = members.some((m) => m.id === user.id);
+  const weeks = []; for (const s of results) for (const d of [s.day, s.trade_day].filter(Boolean)) weeks.push(mondayOf(addDay(d, -1)), mondayOf(d), mondayOf(addDay(d, 1)));
+  const rows = mergeRows(await publishedRows(env, weeks));
+  const days = [...new Set(results.flatMap((s) => [s.day, s.trade_day].filter(Boolean)))];
+  const leave = await teamLeave(env, members.map((m) => m.id), days);
+  const out = [];
+  for (const raw of results) {
+    const s = { ...raw, shift: parseJson(raw.shift), trade_shift: parseJson(raw.trade_shift) };
+    const mine = s.from_user === user.id, taker = s.to_user === user.id;
+    const live = s.status === 'open' || s.status === 'accepted';
+    const problem = live ? swapProblem(rows, s, leave, now) : null;
+    let canAccept = false;
+    if (s.status === 'open' && !mine && !problem && isMember && (s.mode === 'all' || taker)) {
+      canAccept = !swapProblem(rows, { ...s, to_user: user.id }, leave, now);
+    }
+    const pending = manager && s.status === 'accepted' && !problem;
+    if (!(mine || taker || canAccept || pending)) continue;
+    out.push({
+      id: s.id, day: s.day, shift: s.shift, mode: s.mode, tradeDay: s.trade_day || null, tradeShift: s.trade_shift || null,
+      message: s.message || '', status: s.status, problem, createdAt: s.created_at, updatedAt: s.updated_at,
+      from: { id: s.from_user, name: names[s.from_user] || '?' }, to: s.to_user ? { id: s.to_user, name: names[s.to_user] || '?' } : null,
+      mine, taker, canAccept, pending, checks: pending ? swapChecks(rows, s, names) : undefined,
+    });
+  }
+  return out;
+}
+
+async function createSwap(env, request) {
+  const user = await requireUser(env, request);
+  const body = await readJson(request), now = parisNow();
+  const day = String(body.day || ''), mode = SWAP_MODES.includes(body.mode) ? body.mode : 'all';
+  if (!WEEK_RE.test(day)) throw new HttpError(400, 'Jour invalide.');
+  const all = await accounts(env), members = await teamMembers(env, all);
+  if (!members.some((m) => m.id === user.id)) throw new HttpError(403, 'Vous ne faites pas partie de l’équipe.');
+  const to = mode === 'all' ? null : String(body.to || '');
+  if (to !== null && (!members.some((m) => m.id === to) || to === user.id)) throw new HttpError(400, 'Choisissez un collègue de l’équipe.');
+  const tradeDay = mode === 'trade' ? String(body.tradeDay || '') : null;
+  if (tradeDay !== null && (!WEEK_RE.test(tradeDay) || mondayOf(tradeDay) !== mondayOf(day))) throw new HttpError(400, 'Choisissez un service de la même semaine.');
+  const byWeek = await publishedRows(env, [mondayOf(day)]);
+  if (!byWeek[mondayOf(day)]) throw new HttpError(400, 'Cette semaine n’est pas encore publiée.');
+  const rows = byWeek[mondayOf(day)], shift = shiftOf(rows, user.id, day);
+  if (!shift) throw new HttpError(400, 'Vous n’êtes pas en service ce jour-là.');
+  const tradeShift = tradeDay ? shiftOf(rows, to, tradeDay) : null;
+  if (mode === 'trade' && !tradeShift) throw new HttpError(400, 'Ce collègue n’est pas en service ce jour-là.');
+  const s = { day, mode, from_user: user.id, to_user: to, trade_day: tradeDay, shift, trade_shift: tradeShift };
+  const leave = await teamLeave(env, members.map((m) => m.id), [day, tradeDay].filter(Boolean));
+  const problem = swapProblem(mergeRows(byWeek), s, leave, now);
+  if (problem) throw new HttpError(400, problem);
+  const dup = await env.DB.prepare("SELECT 1 AS x FROM swaps WHERE from_user = ? AND day = ? AND status IN ('open','accepted')").bind(user.id, day).first();
+  if (dup) throw new HttpError(400, 'Vous proposez déjà ce service.');
+  const open = await env.DB.prepare("SELECT COUNT(*) AS c FROM swaps WHERE from_user = ? AND status IN ('open','accepted')").bind(user.id).first();
+  if (open && open.c >= 10) throw new HttpError(429, 'Trop d’échanges en cours.');
+  const message = typeof body.message === 'string' ? body.message.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 140) : '';
+  const at = new Date().toISOString();
+  await env.DB.prepare('INSERT INTO swaps (id, day, from_user, to_user, mode, trade_day, shift, trade_shift, message, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(randomToken(12), day, user.id, to, mode, tradeDay, JSON.stringify(shift), tradeShift ? JSON.stringify(tradeShift) : null, message, 'open', at, at).run();
+  return json({ swaps: await swapsFor(env, user) });
+}
+
+async function swapAction(env, request, id, action) {
+  const user = await requireUser(env, request);
+  const s = await loadSwap(env, id), now = parisNow(), at = new Date().toISOString();
+  const setStatus = async (status, from, extra = {}) => {
+    const cols = Object.keys(extra);
+    const r = await env.DB.prepare(`UPDATE swaps SET status = ?, updated_at = ?${cols.map((c) => `, ${c} = ?`).join('')} WHERE id = ? AND status IN (${from.map(() => '?').join(',')})`)
+      .bind(status, at, ...cols.map((c) => extra[c]), id, ...from).run();
+    if (!r.meta || r.meta.changes !== 1) throw new HttpError(409, 'Cet échange a déjà changé. Rechargez la page.');
+  };
+  if (action === 'cancel') {
+    if (s.from_user !== user.id) throw new HttpError(403, 'Seul celui qui propose peut annuler.');
+    await setStatus('cancelled', ['open', 'accepted']);
+  } else if (action === 'accept' || action === 'decline') {
+    if (s.from_user === user.id) throw new HttpError(400, 'C’est votre propre service.');
+    if (s.mode !== 'all' && s.to_user !== user.id) throw new HttpError(403, 'Cette proposition est pour un autre collègue.');
+    if (action === 'decline') {
+      if (s.mode === 'all') throw new HttpError(400, 'Rien à refuser.');
+      await setStatus('declined', ['open']);
+    } else {
+      const members = await teamMembers(env, await accounts(env));
+      if (!members.some((m) => m.id === user.id)) throw new HttpError(403, 'Vous ne faites pas partie de l’équipe.');
+      const weeks = [s.day, s.trade_day].filter(Boolean).flatMap((d) => [mondayOf(addDay(d, -1)), mondayOf(d), mondayOf(addDay(d, 1))]);
+      const leave = await teamLeave(env, [user.id, s.from_user], [s.day, s.trade_day].filter(Boolean));
+      const problem = swapProblem(mergeRows(await publishedRows(env, weeks)), { ...s, to_user: user.id }, leave, now);
+      if (problem) throw new HttpError(400, problem);
+      await setStatus('accepted', ['open'], { to_user: user.id });
+    }
+  } else if (action === 'approve' || action === 'refuse') {
+    if (!isManager(env, user.username)) throw new HttpError(403, 'Réservé au responsable du planning.');
+    if (action === 'refuse') await setStatus('refused', ['accepted']);
+    else {
+      if (s.status !== 'accepted') throw new HttpError(409, 'Cet échange n’attend pas de validation.');
+      const week = mondayOf(s.day);
+      const row = await env.DB.prepare('SELECT draft, published FROM team_weeks WHERE week = ?').bind(week).first();
+      const published = parseJson(row && row.published);
+      if (!published) throw new HttpError(400, 'Cette semaine n’est plus publiée.');
+      const leave = await teamLeave(env, [s.to_user, s.from_user], [s.day, s.trade_day].filter(Boolean));
+      const weeks = [s.day, s.trade_day].filter(Boolean).flatMap((d) => [mondayOf(addDay(d, -1)), mondayOf(d), mondayOf(addDay(d, 1))]);
+      const problem = swapProblem(mergeRows(await publishedRows(env, weeks)), s, leave, now);
+      if (problem) throw new HttpError(400, problem);
+      const draft = parseJson(row.draft);
+      // Le brouillon reçoit le même changement, pour qu'une prochaine publication ne l'annule pas.
+      const newPub = { ...published, rows: applySwapRows(published.rows, s) };
+      const newDraft = draft ? { ...draft, rows: applySwapRows(draft.rows, s) } : newPub;
+      await setStatus('approved', ['accepted']);
+      await env.DB.batch([
+        env.DB.prepare('UPDATE team_weeks SET published = ?, draft = ?, updated_at = ? WHERE week = ?').bind(JSON.stringify(newPub), JSON.stringify(newDraft), at, week),
+        // Les autres propositions sur ces mêmes services n'ont plus d'objet.
+        env.DB.prepare("UPDATE swaps SET status = 'cancelled', updated_at = ? WHERE id != ? AND status IN ('open','accepted') AND ((from_user = ? AND day = ?) OR (from_user = ? AND day = ?))")
+          .bind(at, id, s.from_user, s.day, s.to_user, s.trade_day || s.day),
+      ]);
+    }
+  } else throw new HttpError(404, 'Introuvable.');
+  return json({ swaps: await swapsFor(env, user) });
+}
+
+async function listSwaps(env, request) {
+  const user = await requireUser(env, request);
+  return json({ swaps: await swapsFor(env, user) });
+}
+
 /* ---------- widget iPhone (Scriptable) ---------- */
 async function widgetKeyInfo(env, request) {
   const user = await requireUser(env, request);
@@ -662,6 +886,10 @@ async function route(request, env, ctx) {
   if (path === '/api/forgot' && method === 'POST') return forgotPassword(env, request, ctx);
   if (path === '/api/reset' && method === 'POST') return resetPassword(env, request);
   if (path === '/api/docs' && method === 'GET') return listDocs(env, request);
+  if (path === '/api/swaps' && method === 'GET') return listSwaps(env, request);
+  if (path === '/api/swaps' && method === 'POST') return createSwap(env, request);
+  const sw = /^\/api\/swaps\/([A-Za-z0-9_-]{8,40})\/(accept|decline|cancel|approve|refuse)$/.exec(path);
+  if (sw && method === 'POST') return swapAction(env, request, sw[1], sw[2]);
   if (path === '/api/widget' && method === 'GET') return widgetData(env, request, url);
   if (path === '/api/widget-key' && method === 'GET') return widgetKeyInfo(env, request);
   if (path === '/api/widget-key' && method === 'POST') return newWidgetKey(env, request);

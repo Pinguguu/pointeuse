@@ -81,6 +81,10 @@ npx wrangler secret put INVITE_CODE
 npx wrangler deploy
 ```
 
+## Échanges de service
+
+Dans Planning, sur une semaine publiée, chacun peut proposer un de ses services à venir : à toute l'équipe, à un collègue précis, ou contre un service d'un collègue (même semaine). Seuls les collègues libres ce jour-là (pas en service, pas en congé) reçoivent la proposition, sur leur tableau de bord. Quand un collègue accepte, le responsable voit l'échange dans **Équipe → Échanges à valider**, avec les alertes (repos de 11 h, plus de 48 h dans la semaine), et valide ou refuse. Le planning publié et le brouillon ne changent qu'à la validation. Une proposition devient caduque si le planning change entre-temps ou si le service commence (table `swaps`).
+
 ## Widget iPhone
 
 Chacun peut afficher sa journée et ses heures de la semaine sur l'écran d'accueil ou l'écran verrouillé, avec l'app gratuite **Scriptable** : Réglages → **Widget iPhone** → « Créer mon widget », puis suivre les étapes affichées (copier le script, le coller dans Scriptable, ajouter le widget).
