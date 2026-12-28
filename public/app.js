@@ -499,9 +499,9 @@
     const target = +S.settings.weekly * 60;
     $("wTotal").innerHTML = `${dur(wt)} <span style="color:var(--muted)">/ ${dur(target)}</span>`;
 
-    const nm = addDays(mon, 7), plan = S.plans[ymd(nm)] || {}, nSchool = altOn() && !!S.school[ymd(nm)];
+    const nm = mon, plan = S.plans[ymd(nm)] || {}, nSchool = altOn() && !!S.school[ymd(nm)];
     const nCp = [0, 1, 2, 3, 4, 5, 6].some(i => (entry(ymd(addDays(nm, i))) || {}).cp);
-    $("nTitle").textContent = `Semaine prochaine · S${isoWeek(nm)}${S.team.weeks[ymd(nm)] ? " · publiée" : nSchool ? " · cours" : ""}`;
+    $("nTitle").textContent = `Cette semaine · S${isoWeek(nm)}${S.team.weeks[ymd(nm)] ? " · publiée" : nSchool ? " · cours" : ""}`;
     const nPub = !!S.team.weeks[ymd(nm)];
     if (!Object.keys(plan).length && !nSchool && !nCp && !nPub) {
       $("nBody").innerHTML = `<p style="margin:0;color:var(--muted)">Le planning du ${fr(nm, { day: "numeric", month: "long" })} au ${fr(addDays(nm, 6), { day: "numeric", month: "long" })} n'est pas encore renseigné.</p>`;
@@ -514,7 +514,7 @@
       $("nEdit").textContent = nPub ? "Voir le planning" : "Modifier le planning"; $("nEdit").className = "btn";
     }
   }
-  $("nEdit").onclick = () => { pWeek = addDays(monday(now()), 7); pDraft = null; pSchoolDraft = null; setTab("plan"); };
+  $("nEdit").onclick = () => { pWeek = monday(now()); pDraft = null; pSchoolDraft = null; setTab("plan"); };
 
   // ---------- Historique ----------
   let hMonth = new Date(now().getFullYear(), now().getMonth(), 1), openDay = null;
